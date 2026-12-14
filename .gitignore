@@ -9,3 +9,7 @@ Thumbs.db
 # Local backup files
 *.swp
 *~
+
+# Local-only (never pushed)
+_local/
+.env*
