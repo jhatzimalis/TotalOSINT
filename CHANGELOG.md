@@ -1,0 +1,32 @@
+# Changelog
+
+## 2.0.0 - 2026-12-28
+
+### Before you update
+- **License:** TotalOSINT is now under the Elastic License 2.0. Versions up to the tag `mit-final` stay under MIT.
+- **Address:** the site moved to <https://jhatzimalis.github.io/totalosint/>, in lowercase. The old address no longer works.
+- **Presets:** there are now six. Your old presets keep their color but get a new number: green is 3, yellow is 4, red is 6. Preset 1 (purple) is selected when the page loads.
+- **Backups:** backups from version 1 can be restored. Version 1 cannot be relied on to read backups from version 2.
+
+### Added
+- Emails and CVEs are extracted, with their own sources and report sections.
+- Domains inside URLs and emails are listed once, with a tag. Settings can separate or hide them.
+- A "local" tag for private and local IPs, and a switch to hide them.
+- `{ioc}` and `{ioc_raw}` placeholders for custom lookup URLs, with a preview.
+- A list of the selected sources above the source buttons.
+- Editable reports, a Regenerate button, and query lines for SIEM searches.
+- Six accent colors.
+- A quick guide, keyboard shortcuts, and names for screen readers on every control.
+
+### Changed
+- Dark mode is neutral grey instead of navy. Text and buttons have a contrast of at least 4.5:1 in both themes.
+- Extraction is stricter: file names such as `svchost.exe`, times, and code such as `Microsoft::Win32` are no longer listed.
+- Sources that do not support an entity's type are skipped.
+- Clear All asks first if there is something to lose.
+- "Open Raw IOC" always asks first, and no preset or Select All includes it.
+
+### Fixed
+- Full URLs, including ports, queries, and defanged forms, are kept whole.
+- Backups are checked before they are restored, and custom sources must use `http://` or `https://`.
+- Copying shows an error if it fails, and works in more browsers.
+- On phones, the top of the custom source form is no longer cut off, and the page can be zoomed.

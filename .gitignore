@@ -13,3 +13,8 @@ Thumbs.db
 # Local-only (never pushed)
 _local/
 .env*
+
+# Dev tools (local agent guide, baselines)
+CLAUDE.md
+tools/baseline/
+tools/reports/

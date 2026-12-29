@@ -1,0 +1,42 @@
+===== IP Addresses =====
+
+IPv4 addresses:
+- 8[.]8[.]8[.]8
+
+IPv6 addresses:
+- 2606[:]4700[:][:]1111
+
+
+===== Domain / URLs =====
+
+Domains:
+- bad[.]example[.]org
+- corp[.]com
+- evil[.]example[.]com
+
+URLs:
+- hxxps[://]bad[.]example[.]org/a?x=1
+
+
+===== Hashes =====
+
+MD5 hashes:
+- d41d8cd98f00b204e9800998ecf8427e
+
+SHA-1 hashes:
+- da39a3ee5e6b4b0d3255bfef95601890afd80709
+
+SHA-256 hashes:
+- e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+
+===== Emails =====
+
+Email addresses:
+- user[@]corp[.]com
+
+
+===== CVEs =====
+
+CVEs:
+- CVE-2024-3400

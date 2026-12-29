@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>TotalOSINT screenshot wrapper</title>
+<style>html, body { margin: 0; background: #888; overflow: hidden; } iframe { display: block; border: 0; height: 900px; }</style>
+</head>
+<body>
+<!-- ?w=390&theme=dark|light, plus &state=busy for sample data, a selection and edit mode.
+     state=selected: the same without edit mode, and with the selected list open. state=report: an edited report.
+     state=form: the source form. state=guide, state=settings: that window. The guide is closed in every other state.
+     &accent=teal: an accent color. &focus=<CSS selector>: shows the focus ring on that control. &h=568: app height. -->
+<iframe id="app"></iframe>
+<script>
+const q = new URLSearchParams(location.search);
+const frame = document.getElementById('app');
+frame.style.width = (parseInt(q.get('w'), 10) || 1280) + 'px';
+frame.style.height = (parseInt(q.get('h'), 10) || 900) + 'px';
+frame.onload = () => {
+    const w = frame.contentWindow;
+    // No caret blink and no transitions, so repeated shots are identical.
+    const style = w.document.createElement('style');
+    style.textContent = '* { caret-color: transparent !important; transition: none !important; }';
+    w.document.head.appendChild(style);
+    w.setTheme(q.get('theme') === 'light' ? 'light' : 'dark');
+    if (q.get('accent')) w.setAccent(q.get('accent'));
+    if (q.get('focus')) setTimeout(() => w.document.querySelector(q.get('focus')).focus({ focusVisible: true }), 200);
+    const state = q.get('state');
+    if (state !== 'guide') w.closeDialog('guide-modal');
+    if (state === 'settings') w.openSettings();
+    if (!['busy', 'form', 'selected', 'report'].includes(state)) return;
+    w.document.getElementById('raw-input').value = 'Login from 8.8.8.8 and 10.0.0.5\nGET https://evil.example.com/a/b.php?x=1\nhost bad.example.org\nmd5 d41d8cd98f00b204e9800998ecf8427e';
+    w.eval(`
+        app.customSources = [{ id: 'CUST1', type: 'ip', name: 'Custom <Source>', url: 'https://example.com/', lookupurl: '' }];
+        app.favorites.ip = ['VT'];
+        app.presets.ip = { 1: ['VT', 'AIPDB'], 2: ['VT'], 3: ['CENS', 'VT'], 4: ['ARIN'], 5: ['ARIN'], 6: ['CENS', 'AVOTX', 'VT'] };
+        app.selected.ip = ['VT', 'AIPDB', 'CENS', 'HEBGP', 'GTREP'];
+        app.expanded.add('8.8.8.8');
+        app.verdicts['8.8.8.8'] = { status: 'Clean', note: 'resolver' };
+        buildSourceList(); analyzeInput();
+    `);
+    if (state === 'busy' || state === 'form') w.toggleSourceEditMode();
+    if (state === 'form') w.openEditSource('ip', 'CUST1');
+    if (state === 'selected') w.toggleSelectedList(true);
+    if (state === 'report') {
+        w.openReportModal(); w.setRepFormat('simple');
+        const out = w.document.getElementById('report-output');
+        out.value += '\n\nEdited by hand.'; w.editReport(out.value);
+    }
+};
+// On a real origin this would change the visitor's saved theme.
+if (location.protocol === 'file:') frame.src = '../index.html';
+</script>
+</body>
+</html>

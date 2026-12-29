@@ -1,0 +1,72 @@
+{
+ "presets": {
+  "ip": {
+   "1": [
+    "VT",
+    "AIPDB"
+   ],
+   "2": [
+    "CENS"
+   ],
+   "3": [
+    "CUST1"
+   ]
+  },
+  "domain": {
+   "1": [],
+   "2": [],
+   "3": [
+    "USIO"
+   ]
+  },
+  "hash": {
+   "1": [],
+   "2": [],
+   "3": []
+  },
+  "email": {
+   "1": [],
+   "2": [],
+   "3": []
+  },
+  "cve": {
+   "1": [],
+   "2": [],
+   "3": []
+  },
+  "bookmarks": {
+   "1": [
+    "BING"
+   ],
+   "2": [],
+   "3": []
+  }
+ },
+ "settings": {
+  "theme": "light",
+  "defang": true,
+  "srcLayoutState": 2,
+  "rawLayoutState": 2,
+  "overlap": "fold",
+  "showLocal": true,
+  "report": {},
+  "schemaVersion": 2
+ },
+ "custom_sources": [
+  {
+   "id": "CUST1",
+   "type": "ip",
+   "name": "Mine",
+   "url": "https://example.com/",
+   "lookupurl": "https://example.com/?q={ioc}"
+  }
+ ],
+ "favorites": {
+  "ip": [],
+  "domain": [],
+  "hash": [],
+  "email": [],
+  "cve": [],
+  "bookmarks": []
+ }
+}

@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>TotalOSINT selftest</title>
+<style>body { font: 14px/1.5 Consolas, monospace; margin: 16px; } iframe { border: 1px solid #888; }</style>
+</head>
+<body>
+<!-- Run from disk only (see README.md). ?part=1/4 runs a quarter of the tests. ?dump=lookups prints lookup URLs instead of running the tests. -->
+<pre id="out">RESULT: DID NOT FINISH</pre>
+<iframe id="app" width="390" height="844"></iframe>
+<script>
+const out = document.getElementById('out');
+const frame = document.getElementById('app');
+const KEYS = ['totalosint_settings', 'totalosint_custom_sources', 'totalosint_favorites', 'totalosint_presets'];
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const eq = (actual, expected, msg = '') => {
+    const a = JSON.stringify(actual), b = JSON.stringify(expected);
+    if (a !== b) throw new Error(`${msg} expected ${b}, got ${a}`.trim());
+};
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+let w; // the app window. Top-level consts (app, els) are only reachable through w.eval.
+const get = expr => JSON.parse(w.eval(`JSON.stringify(${expr})`) ?? 'null');
+const $ = id => w.document.getElementById(id);
+const toasts = () => [...w.document.querySelectorAll('.toast')].map(t => t.innerText.trim().replace(/\s+/g, ' '));
+
+// Loads the app fresh, with only the given localStorage values. Strings are stored as they are.
+function load(store = {}) {
+    KEYS.forEach(k => localStorage.removeItem(k));
+    Object.entries(store).forEach(([k, v]) => localStorage.setItem('totalosint_' + k, typeof v === 'string' ? v : JSON.stringify(v)));
+    return new Promise(resolve => {
+        frame.onload = () => {
+            w = frame.contentWindow;
+            w.clip = { text: null, fail: false };
+            // Never touch the real clipboard, and never open tabs.
+            Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: {
+                writeText: t => w.clip.fail ? Promise.reject(new Error('denied')) : (w.clip.text = t, Promise.resolve())
+            } });
+            w.opened = [];
+            w.open = u => { w.opened.push(u); return null; };
+            resolve();
+        };
+        frame.src = '../index.html?' + Math.random();
+    });
+}
+function setInput(text) { $('raw-input').value = text; w.analyzeInput(); }
+
+// --- Core behaviour ---
+test('escapeHTML escapes markup and quotes', () => eq(w.escapeHTML(`<a b="c" d='e'>&`), '&lt;a b=&quot;c&quot; d=&#39;e&#39;&gt;&amp;'));
+test('defang', () => eq(w.defang('https://evil.example.com/a'), 'hxxps[://]evil[.]example[.]com/a'));
+test('defang is on by default', () => {
+    eq(get('app.settings.defang'), true);
+    ['set-defang', 'wb-defang', 'rep-defang'].forEach(id => ok($(id).checked, id + ' is off'));
+});
+test('extracts IP, domain and hash', () => {
+    setInput('from 8.8.8.8 to evil.example.com md5 d41d8cd98f00b204e9800998ecf8427e');
+    eq(get('[app.data.ip.length, app.data.domain.length, app.data.hash.length]'), [1, 1, 1]);
+});
+test('investigation opens one lookup per entity and source', () => {
+    setInput('8.8.8.8');
+    w.eval("app.selected.ip = ['VT', 'AIPDB']");
+    w.executeInvestigation();
+    eq(w.opened.sort(), ['https://www.abuseipdb.com/check/8.8.8.8', 'https://www.virustotal.com/gui/ip-address/8.8.8.8']);
+});
+test('raw input never reaches localStorage', async () => {
+    setInput('zzmarker 8.8.4.4 zzmarker.example.com');
+    w.toggleSort(); w.toggleFav('VT'); w.togglePreset('VT', 1); w.toggleSelectAll();
+    w.openReportModal(); w.setRepFormat('simple'); w.toggleGlobalDefang(true); w.generateBackup();
+    await sleep(400);
+    const all = JSON.stringify({ ...localStorage });
+    ok(!/zzmarker|8\.8\.4\.4/.test(all), 'found raw input in localStorage: ' + all);
+    ok(Object.keys(localStorage).every(k => k.startsWith('totalosint_')), 'unexpected key: ' + Object.keys(localStorage));
+});
+
+// --- Extraction. Each case lists every entity the text must give, and nothing else. ---
+// Separate mode shows what the tokenizer finds, without entries derived from URLs and emails.
+function extract(text, overlap = 'separate') {
+    w.eval(`app.settings.overlap = '${overlap}'`);
+    setInput(text);
+    const data = get('app.data');
+    return Object.fromEntries(Object.keys(data).filter(k => data[k].length).map(k => [k, data[k].map(x => x.val)]));
+}
+const MD5 = 'd41d8cd98f00b204e9800998ecf8427e';
+const EXTRACT = {
+    'defanged URL': ['hxxps[://]evil[.]com/login', { domain: ['https://evil.com/login'] }],
+    'URL separators': ['hxxp://a.com/1 http[://]b.com/2 https[:]//c.com/3 hxxps[:]//d(.)com/4', { domain: ['http://a.com/1', 'http://b.com/2', 'https://c.com/3', 'https://d.com/4'] }],
+    'URL port, query without path, user': ['http://a.com:8080/x https://b.com?q=1 https://u:p@c.com/', { domain: ['http://a.com:8080/x', 'https://b.com?q=1', 'https://u:p@c.com/'] }],
+    'URL trailing punctuation': ['(see https://a.com/x). [y](https://b.com/z), https://c.com/w_(v)', { domain: ['https://a.com/x', 'https://b.com/z', 'https://c.com/w_(v)'] }],
+    'URL with an IP host': ['http://8.8.8.8/x', { ip: ['8.8.8.8'], domain: ['http://8.8.8.8/x'] }],
+    'URL with an IPv6 host': ['http://[2001:db8::1]:80/x', { ip: ['2001:db8::1'], domain: ['http://[2001:db8::1]:80/x'] }],
+    'hash and CVE inside a URL': [`https://a.com/${MD5}?c=CVE-2024-3400`, { domain: [`https://a.com/${MD5}?c=CVE-2024-3400`], hash: [MD5], cve: ['CVE-2024-3400'] }],
+    'URL on an unlisted internal TLD': ['http://srv.corp/a', { domain: ['http://srv.corp/a'] }],
+    'svchost.exe': ['svchost.exe cmd.exe kernel32.dll svchost[.]exe', {}],
+    'real TLDs stay': ['a.zip b.mov evil.co.uk x.xn--p1ai', { domain: ['a.zip', 'b.mov', 'evil.co.uk', 'x.xn--p1ai'] }],
+    'hash as a file name': [`${MD5}.zip ${MD5}.exe`, { domain: [`${MD5}.zip`], hash: [MD5] }],
+    'Microsoft::Win32::Registry': ['Microsoft::Win32::Registry a::b::Method', {}],
+    'bare ::': [':: [::]:80 :::* :::22', {}],
+    'not IPv6': ['12:34:56 00:1a:2b:3c:4d:5e aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99', {}],
+    'IPv6 forms': ['src:2001:DB8::1: fe80::1%12 ::1 [2606:4700::1111]:443 ::ffff:1.2.3.4 2606[:]4700[:][:]2/64', { ip: ['::1', '::ffff:1.2.3.4', '2001:db8::1', '2606:4700::2', '2606:4700::1111', 'fe80::1'] }],
+    '10.0.26300': ['Windows 10.0.26300', {}],
+    'IPv4 with a port': ['10.0.0.5.443 > 8[.]8[.]8[.]8:53', { ip: ['8.8.8.8', '10.0.0.5'] }],
+    'user@corp.com': ['mailto:user@corp.com, First.Last+x[@]corp[.]com bad@host.exe', { email: ['first.last+x@corp.com', 'user@corp.com'] }],
+    'CVE-2024-3400': ['cve-2024-3400 CVE-2024-3400. CVE-2021-1 CVE-2021-44228_poc', { cve: ['CVE-2021-44228', 'CVE-2024-3400'] }],
+    'hash case': [`${MD5} ${MD5.toUpperCase()}`, { hash: [MD5] }],
+    'domain case': ['Evil.com evil.COM', { domain: ['evil.com'] }],
+    'README examples': ['`1[.]1[.]1[.]1`, `2606[:]4700...` `example[.]com` `hxxps[://]example[.]com/path` `hxxps[://]intel-db[.]local/search?q=`', { ip: ['1.1.1.1'], domain: ['example.com', 'https://example.com/path', 'https://intel-db.local/search?q='] }]
+};
+Object.entries(EXTRACT).forEach(([name, [text, expected]]) => test(`extract: ${name}`, () => eq(extract(text), expected)));
+test('defang round trip', () => {
+    ['https://evil.com/login', 'http://a.b.com:8080/x.php?u=http://c.com/&t=1:2#f', 'https://u:p@c.com/@me', 'http://[2001:db8::1]:80/x', 'http://8.8.8.8/x', 'https://a.com/w_(v)', 'https://a.com/HTTP/http']
+        .forEach(u => ok(extract(w.defang(u)).domain?.includes(u), `${w.defang(u)} gave ${JSON.stringify(get('app.data.domain'))}`));
+    [['ip', '1.1.1.1'], ['ip', '2001:db8::1'], ['ip', '::1'], ['domain', 'evil.co.uk'], ['email', 'a.b@corp.com'], ['hash', MD5], ['cve', 'CVE-2024-3400']]
+        .forEach(([cat, v]) => eq(extract(w.defang(v)), { [cat]: [v] }));
+});
+test('highlighting matches extraction and keeps the text', () => {
+    const text = `<b>&amp; "8.8.8.8"\nhttps://a.com/${MD5}?x=<i> svchost.exe hxxps[://]evil[.]com/login\nMicrosoft::Win32 user@corp.com CVE-2024-3400 & b.com`;
+    extract(text);
+    const marks = [...w.document.querySelectorAll('#input-backdrop mark')].map(m => m.textContent);
+    eq(marks, ['8.8.8.8', `https://a.com/${MD5}?x=`, 'hxxps[://]evil[.]com/login', 'user@corp.com', 'CVE-2024-3400', 'b.com']);
+    const copy = $('input-backdrop').cloneNode(true);
+    copy.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+    eq(copy.textContent, text + '\n');
+});
+test('large and hostile input stays fast', () => {
+    const start = performance.now();
+    ['a.'.repeat(50000), 'a@'.repeat(50000), ':'.repeat(100000), 'aa:'.repeat(30000), 'https://' + 'a.'.repeat(50000), 'http://' + 'a:'.repeat(50000), '[.]'.repeat(30000), 'a-'.repeat(50000), '8.8.8.8 evil.com '.repeat(5000)].forEach(t => w.tokenize(t));
+    const ms = performance.now() - start;
+    ok(ms < 3000, `took ${Math.round(ms)} ms`);
+});
+
+// --- Backup import ---
+const SRC = { id: 'CUST1', type: 'ip', name: 'Mine', url: 'https://example.com/', lookupurl: 'https://example.com/?q=' };
+const snapshot = () => get('[app.customSources, app.favorites, app.presets, app.settings]');
+const restore = data => { $('backup-area').value = typeof data === 'string' ? data : JSON.stringify(data); w.restoreBackup(); };
+
+test('import: valid backup is restored, unknown keys are dropped', () => {
+    restore({ extra: 1, customSources: [{ ...SRC, isDirect: true, evil: 'x' }], favorites: { ip: ['VT'], nope: ['A'] }, presets: { ip: { 1: ['VT'], 9: ['A'] } }, settings: { theme: 'light', evil: 1, report: { format: 'simple', evil: 1 } } });
+    eq(toasts(), ['✅ Restored successfully!']);
+    eq(get('app.customSources'), [SRC]);
+    eq(get('app.favorites'), { ip: ['VT'], domain: [], hash: [], email: [], cve: [], bookmarks: [] });
+    eq(get('app.presets.ip'), { 1: [], 2: [], 3: ['VT'], 4: [], 5: [], 6: [] }); // no schemaVersion, so it is migrated
+    eq(get('app.settings'), { theme: 'light', accent: 'blue', defang: true, srcLayoutState: 2, rawLayoutState: 2, overlap: 'fold', showLocal: true, report: { format: 'simple' } });
+    ok(get("app.sources.ip.some(s => s.id === 'CUST1' && !s.isDirect)"), 'custom source missing');
+});
+test('import: a generated backup restores', () => {
+    restore({ customSources: [SRC], favorites: { ip: ['VT'] }, settings: { defang: false } });
+    const before = snapshot();
+    w.generateBackup();
+    const text = $('backup-area').value;
+    w.eval("app.customSources = []; app.favorites.ip = []; app.settings.defang = true");
+    restore(text);
+    eq(snapshot(), before);
+});
+test('import: oldest favorites and presets formats still work', () => {
+    restore({ favorites: ['VT'], presets: { 1: ['VT'], 2: [], 3: [] } });
+    eq(get('[app.favorites.hash, app.presets.domain[3]]'), [['VT'], ['VT']]);
+});
+const BAD_BACKUPS = {
+    'not JSON': '{', 'null': 'null', 'array': '[]', 'no known data': { a: 1 },
+    'sources not a list': { customSources: { 0: SRC } },
+    'too many sources': { customSources: Array(501).fill(SRC) },
+    'ID with quote': { customSources: [{ ...SRC, id: "x');alert(1)//" }] },
+    'ID too long': { customSources: [{ ...SRC, id: 'a'.repeat(41) }] },
+    'ID with newline': { customSources: [{ ...SRC, id: 'abc\n' }] },
+    'unknown type': { customSources: [{ ...SRC, type: '__proto__' }] },
+    'name not text': { customSources: [{ ...SRC, name: {} }] },
+    'name too long': { customSources: [{ ...SRC, name: 'a'.repeat(81) }] },
+    'javascript URL': { customSources: [{ ...SRC, url: 'javascript:alert(1)' }] },
+    'data lookup URL': { customSources: [{ ...SRC, lookupurl: 'data:text/html,x' }] },
+    'URL too long': { customSources: [{ ...SRC, url: 'https://e.com/' + 'a'.repeat(2048) }] },
+    'one bad source among good': { settings: { theme: 'light' }, customSources: [SRC, { ...SRC, url: 'ftp://e.com' }] },
+    'favorites text': { favorites: 'VT' }, 'favorite ID': { favorites: { ip: ['<b>'] } }, 'favorites too long': { favorites: { ip: Array(1001).fill('VT') } },
+    'preset not a list': { presets: { ip: { 1: 'VT' } } }, 'preset category': { presets: { ip: 5 } },
+    'theme': { settings: { theme: 'x' } }, 'accent': { settings: { accent: 'red;}' } }, 'defang type': { settings: { defang: 'no' } }, 'layout': { settings: { srcLayoutState: '2" onclick="x' } }, 'overlap': { settings: { overlap: 'x' } }, 'local toggle': { settings: { showLocal: 1 } },
+    'report value': { settings: { report: { quote: 'zz' } } }, 'newer version': { schemaVersion: 99, favorites: {} }
+};
+Object.entries(BAD_BACKUPS).forEach(([name, data]) => test(`import rejects: ${name}`, () => {
+    restore({ customSources: [{ ...SRC, id: 'KEEP' }], favorites: { ip: ['VT'] } });
+    w.document.querySelectorAll('.toast').forEach(t => t.remove());
+    const before = snapshot(), stored = { ...localStorage };
+    restore(data);
+    eq(snapshot(), before); eq({ ...localStorage }, stored);
+    eq(toasts().length, 1); ok(toasts()[0].startsWith('❌'), 'no error shown: ' + toasts());
+}));
+
+// --- Stored custom sources and the source form ---
+test('load: invalid stored sources are dropped with one toast', async () => {
+    await load({ custom_sources: [SRC, { ...SRC, id: "a'b" }, { ...SRC, id: 'B', url: 'javascript:1' }, null] });
+    eq(get('app.customSources'), [SRC]); eq(toasts().length, 1);
+    eq(JSON.parse(localStorage.getItem('totalosint_custom_sources')), [SRC]);
+});
+test('load: valid data shows no toast', async () => {
+    await load({ custom_sources: [SRC], favorites: { ip: ['VT'] } });
+    eq(toasts(), []); eq(get('app.favorites.ip'), ['VT']);
+});
+test('load: damaged storage falls back to defaults', async () => {
+    await load({ settings: '{', custom_sources: '"x"', favorites: { ip: 5 }, presets: '[1]' });
+    eq(get('[app.settings.theme, app.settings.defang, app.customSources, app.favorites.ip, app.presets.ip]'), ['dark', true, [], [], { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] }]);
+    ok(w.document.querySelectorAll('.source-btn').length > 0, 'sources did not render');
+});
+function submitSource(name, url, lookup = '') {
+    w.setFocus('ip'); w.toggleSourceEditMode(); w.openAddSource();
+    $('src-name').value = name; $('src-url').value = url; $('src-lookup').value = lookup;
+    w.saveSource();
+}
+test('saveSource accepts a valid source', () => { submitSource('My <Source>', ' https://example.com/ '); eq(get('app.customSources.map(s => s.url)'), ['https://example.com/']); });
+test('saveSource rejects a javascript Home URL', () => { submitSource('x', 'javascript:alert(1)'); eq(get('app.customSources'), []); ok(toasts()[0].startsWith('❌'), 'no error shown'); });
+test('saveSource rejects a non-http Lookup URL', () => { submitSource('x', 'https://e.com', 'file:///c:/'); eq(get('app.customSources'), []); });
+
+// --- Source buttons ---
+test('edit-mode icons work and edit mode stays on', async () => {
+    await load({ custom_sources: [SRC] });
+    w.setFocus('ip'); w.toggleSourceEditMode();
+    const click = sel => w.document.querySelector(sel).click();
+    click('[data-action="fav"][data-id="VT"]'); eq(get('app.favorites.ip'), ['VT']);
+    click('[data-action="preset"][data-id="VT"][data-preset="2"]'); eq(get('app.presets.ip[2]'), ['VT']);
+    click('[data-action="edit"][data-id="CUST1"]'); eq($('src-name').value, 'Mine');
+    ok(get('app.editMode'), 'edit mode closed');
+    ok(!/onclick/.test($('ctx-grid').innerHTML), 'inline onclick in the source grid');
+});
+test('Select All skips Raw IOC and Unselect All clears it', () => {
+    ['ip', 'domain'].forEach(cat => {
+        w.setFocus(cat); w.eval(`app.selected.${cat} = []`); w.toggleSelectAll();
+        eq(get(`app.selected.${cat}.length`), get(`sources.${cat}.length`) - 1);
+        ok(!get(`app.selected.${cat}`).includes('DIRECT_OPEN'), 'Raw IOC selected');
+        w.eval(`app.selected.${cat} = ['DIRECT_OPEN']`); w.toggleSelectAll();
+        eq(get(`app.selected.${cat}`), []);
+    });
+});
+test('presets never select Raw IOC', () => {
+    w.eval("app.presets.ip[1] = ['VT', 'DIRECT_OPEN']"); w.setFocus('ip'); w.selectPreset(1);
+    eq(get('app.selected.ip'), ['VT']);
+});
+
+// --- Paste. A synthetic event has no default action, so only the added newline is visible here. ---
+function paste(value, start = value.length, end = start) {
+    const input = $('raw-input');
+    input.value = value; input.focus(); input.setSelectionRange(start, end);
+    const clipboardData = new w.DataTransfer(); clipboardData.setData('text/plain', 'NEW');
+    const e = new w.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+    input.dispatchEvent(e);
+    ok(!e.defaultPrevented, 'native paste was blocked');
+    input.setRangeText('NEW', input.selectionStart, input.selectionEnd, 'end');
+    return input.value;
+}
+test('paste adds a newline only when needed', () => {
+    eq(paste('8.8.8.8'), '8.8.8.8\nNEW'); eq(paste('8.8.8.8\n'), '8.8.8.8\nNEW'); eq(paste(''), 'NEW'); eq(paste('old', 0, 3), 'NEW', 'replace all:');
+});
+
+// --- Schema version ---
+test('schemaVersion is stamped on save and in backups', async () => {
+    const stamp = () => JSON.parse(localStorage.getItem('totalosint_settings')).schemaVersion;
+    eq(stamp(), 3, 'first run:');
+    await load({ settings: { theme: 'light', twoCol: false } });
+    eq([stamp(), get('app.settings.theme'), get('app.settings.srcLayoutState')], [3, 'light', 1], 'old data:');
+    w.generateBackup(); eq(JSON.parse($('backup-area').value).schemaVersion, 3, 'backup:');
+});
+
+// --- Logo and Clear All ---
+test('logo does nothing', () => {
+    setInput('8.8.8.8');
+    const logo = w.document.querySelector('.branding');
+    logo.click(); logo.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    eq($('raw-input').value, '8.8.8.8');
+});
+test('Clear All asks first, and only when there is something to lose', () => {
+    const btn = w.document.querySelector('[title="Clear All"]'), open = () => $('warning-modal').classList.contains('open');
+    btn.click(); ok(!open(), 'asked with nothing to clear');
+    setInput('8.8.8.8'); btn.click(); ok(open(), 'did not ask'); eq($('raw-input').value, '8.8.8.8');
+    $('warning-modal-confirm').click(); eq($('raw-input').value, ''); ok(!open(), 'still open');
+    w.updateVerdictStatus('8.8.8.8', 'Clean'); btn.click(); ok(open(), 'did not ask about verdicts');
+});
+
+// --- Clipboard ---
+test('copy: clipboard, fallback, failure and disabled entity', async () => {
+    let result = true, fallbackText = null;
+    w.document.execCommand = () => { fallbackText = w.document.activeElement.value; return result; };
+    await w.copyText('8.8.8.8', true); eq(w.clip.text, '8[.]8[.]8[.]8');
+    w.clip.fail = true;
+    await w.copyText('fallback'); eq(fallbackText, 'fallback');
+    result = false; await w.copyText('x');
+    w.toggleDisable('8.8.8.8'); await w.copyText('8.8.8.8', true);
+    const t = toasts();
+    eq(t.slice(0, 3), ['✅ Copied!', '✅ Copied!', '❌ Copy failed']); ok(t[3].includes('disabled'), 'no toast for a disabled entity');
+});
+
+// --- Report preferences ---
+const setControl = (id, value) => { const el = $(id); if (el.type === 'checkbox') el.checked = value; else el.value = value; el.dispatchEvent(new w.Event('change', { bubbles: true })); };
+test('report preferences survive a reload', async () => {
+    setInput('8.8.8.8'); w.openReportModal();
+    setControl('rep-quote', '"'); setControl('rep-sep-type', 'eq'); setControl('rep-sep-count', '10'); setControl('rep-list-style', 'comma'); setControl('rep-refs', false);
+    $('fmt-simple-btn').click();
+    const settings = localStorage.getItem('totalosint_settings');
+    eq(JSON.parse(settings).report, { quote: '"', separator: 'eq', sepCount: '10', listStyle: 'comma', refs: false, format: 'simple' });
+    await load({ settings }); setInput('8.8.8.8'); w.openReportModal();
+    eq(['rep-quote', 'rep-sep-type', 'rep-sep-count', 'rep-list-style', 'rep-mode'].map(id => $(id).value), ['"', 'eq', '10', 'comma', 'simple']);
+    eq([$('rep-refs').checked, $('rep-defang').checked], [false, true]);
+});
+test('forced Simple format does not replace the saved format', () => {
+    setInput('8.8.8.8'); w.openReportModal(); $('fmt-full-btn').click();
+    w.eval("app.selected.bookmarks = ['BING']"); w.setFocus('bookmarks'); w.openReportModal(); eq($('rep-mode').value, 'simple');
+    setInput(''); w.eval("app.selected.ip = ['VT']"); w.setFocus('ip'); w.openReportModal(); eq($('rep-mode').value, 'simple');
+    $('fmt-simple-btn').click();
+    eq(get('app.settings.report.format'), 'full');
+    setInput('8.8.8.8'); w.openReportModal(); eq([$('rep-mode').value, $('rep-simple-refs').checked], ['full', false]);
+});
+
+// --- Overlap, local entities and the stack ---
+const domains = () => get("app.data.domain.map(x => [x.val, x.via.join()])");
+test('overlap: Fold, Separate and Hide', () => {
+    const text = 'https://a.com/x https://a.com/y user@a.com a.com http://b.com/ solo.com x@8x.exe';
+    extract(text, 'fold');
+    eq(domains(), [['a.com', 'URL,email'], ['b.com', 'URL'], ['solo.com', ''], ['http://b.com/', ''], ['https://a.com/x', ''], ['https://a.com/y', '']]);
+    extract(text, 'separate');
+    eq(domains().slice(0, 3), [['a.com', ''], ['solo.com', ''], ['http://b.com/', '']]);
+    extract(text, 'hide');
+    eq(domains().slice(0, 2), [['solo.com', ''], ['http://b.com/', '']]);
+    extract('http://8.8.8.8/x', 'hide'); eq(get('app.data.ip.length'), 1, 'IP host with Hide:');
+});
+test('overlap: default, persistence and tags in the stack', async () => {
+    eq([get('app.settings.overlap'), $('set-overlap').value], ['fold', 'fold']);
+    setInput('https://a.com/x');
+    const tags = () => [...w.document.querySelectorAll('.ent-tag')].map(t => t.textContent);
+    eq(tags(), ['via URL']);
+    setControl('set-overlap', 'separate'); eq(tags(), []);
+    const settings = localStorage.getItem('totalosint_settings');
+    await load({ settings }); eq([get('app.settings.overlap'), $('set-overlap').value], ['separate', 'separate']);
+});
+test('local entities: ranges and names', () => {
+    const local = ['10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '127.0.0.1', '169.254.1.1', '100.64.0.1', '100.127.255.255', '192.0.2.1', '198.51.100.1', '203.0.113.1', '::1', 'fe80::1', 'febf::1', 'fc00::1', 'fd12:3456::1', '2001:db8::1', '::ffff:10.0.0.1', 'localhost', 'a.localhost', 'dc1.corp.local', 'x.internal', 'nas.lan', 'pi.home.arpa'];
+    const open = ['9.255.255.255', '11.0.0.1', '172.15.0.1', '172.32.0.1', '192.167.1.1', '100.63.0.1', '100.128.0.1', '8.8.8.8', '203.0.114.1', '2001:db9::1', '2606:4700::1', 'fec0::1', '::ffff:8.8.8.8', 'evil.com', 'notlocal.com', '1.0.0.10.in-addr.arpa', 'lan.com'];
+    eq(local.filter(x => !w.isLocalHost(x)), [], 'not local:'); eq(open.filter(x => w.isLocalHost(x)), [], 'local:');
+});
+test('local toggle hides local entities everywhere and is saved', async () => {
+    setInput('10.0.0.5 8.8.8.8 http://localhost:8080/a me@pc.lan');
+    eq(get("ENTITY_CATS.map(c => app.data[c].length)"), [2, 3, 0, 1, 0]); // localhost and pc.lan are folded into Domains
+    ok([...w.document.querySelectorAll('.ent-tag')].some(t => t.textContent === 'local'), 'no badge');
+    $('wb-local').click();
+    eq(get('ENTITY_CATS.map(c => app.data[c].length)'), [1, 0, 0, 0, 0]);
+    w.eval("app.selected.ip = ['VT']"); w.setFocus('ip'); w.executeInvestigation();
+    eq(w.opened, ['https://www.virustotal.com/gui/ip-address/8.8.8.8']);
+    const settings = localStorage.getItem('totalosint_settings');
+    await load({ settings }); eq([get('app.settings.showLocal'), $('wb-local').checked], [false, false]);
+});
+test('stack shows five cards and focuses what was pasted', () => {
+    const titles = () => [...w.document.querySelectorAll('.stack-title')].map(t => t.textContent);
+    eq(titles(), ['IP Addresses', 'Domain / URLs', 'Hashes', 'Emails', 'CVEs']);
+    setInput('user@corp.com'); eq(get('app.focusedType'), 'email');
+    setInput('user@corp.com CVE-2024-3400'); eq(get('app.focusedType'), 'cve');
+    ok($('stack-list').textContent.includes('user[@]corp[.]com'), 'email is not defanged');
+});
+
+// --- Lookups ---
+const url = (src, val, sub, cat) => w.eval(`buildSourceUrl(${JSON.stringify(src)}, ${JSON.stringify(val)}, '${sub}', '${cat}', false)`);
+const builtIn = (cat, id) => get(`sources.${cat}.find(s => s.id === '${id}')`);
+test('placeholders', () => {
+    const val = 'https://a.com/?x=$&', enc = encodeURIComponent(val);
+    const at = lookupurl => url({ lookupurl }, val, 'URL', 'domain');
+    eq(at('https://t.com/?q={ioc}&z=1'), `https://t.com/?q=${enc}&z=1`);
+    eq(at('https://t.com/{ioc_raw}#{ioc}'), `https://t.com/${val}#${enc}`);
+    eq(at('https://t.com/?q='), `https://t.com/?q=${enc}`);
+});
+test('every built-in source lists valid types and http(s) URLs', () => {
+    const bad = get(`ENTITY_CATS.flatMap(c => sources[c].filter(s => !s.types?.length || s.types.some(t => !ENTITY_INFO[c].types.includes(t))
+        || (!s.isDirect && (!isHttpUrl(s.url) || (s.lookupurl && !isHttpUrl(fillTemplate(s.lookupurl, 'x', 'x')))))).map(s => c + ':' + s.id))`);
+    eq(bad, []);
+    eq(get('ENTITY_CATS.filter(c => new Set(sources[c].map(s => s.id)).size !== sources[c].length)'), [], 'duplicate IDs:');
+    eq(get('ENTITY_CATS.filter(c => sources[c].some(s => s.isDirect))'), ['ip', 'domain'], 'Raw IOC:');
+});
+test('host transform and types', () => {
+    const u = 'https://evil.com:8080/a?b=1';
+    eq(url(builtIn('domain', 'USIO'), u, 'URL', 'domain'), 'https://urlscan.io/domain/evil.com');
+    eq(url(builtIn('domain', 'GTREP'), u, 'URL', 'domain'), 'https://transparencyreport.google.com/safe-browsing/search?url=' + encodeURIComponent(u));
+    eq(url(builtIn('domain', 'VT'), u, 'URL', 'domain'), '');
+    eq(url(builtIn('domain', 'USIO'), 'http://8.8.8.8/x', 'URL', 'domain'), '', 'IP host:');
+    eq(url(builtIn('email', 'HUNTR'), 'a@b.com', 'Email', 'email'), 'https://hunter.io/verify/a%40b.com');
+    eq(url(builtIn('cve', 'NVD'), 'CVE-2024-3400', 'CVE', 'cve'), 'https://nvd.nist.gov/vuln/detail/CVE-2024-3400');
+});
+test('Raw IOC URLs are valid', () => {
+    const raw = (val, sub, cat) => url(builtIn(cat, 'DIRECT_OPEN'), val, sub, cat);
+    eq([raw('8.8.8.8', 'IPv4', 'ip'), raw('::1', 'IPv6', 'ip'), raw('httpbin.org', 'Domain', 'domain'), raw('https://a.com/x', 'URL', 'domain')], ['https://8.8.8.8', 'https://[::1]', 'http://httpbin.org', 'https://a.com/x']);
+});
+test('Open skips sources that do not apply and counts them', () => {
+    setInput('https://evil.com/a'); w.setFocus('domain');
+    w.eval("app.settings.overlap = 'separate'"); w.analyzeInput();
+    w.eval("app.selected.domain = ['VT', 'USIO']"); w.executeInvestigation();
+    eq(w.opened, ['https://urlscan.io/domain/evil.com']); eq(toasts(), ['⚠️ 1 source skipped: not applicable to URLs']);
+    setInput('http://8.8.8.8/x'); w.setFocus('domain'); w.eval("app.selected.domain = ['VT', 'USIO', 'WHOIS']"); w.executeInvestigation();
+    eq(w.opened.length, 1); ok(toasts().includes('⚠️ 3 sources skipped: not applicable to URLs'), toasts().join());
+});
+test('sources that open the IOC itself show the warning', () => {
+    const opens = lookupurl => w.eval(`opensIoc(${JSON.stringify({ lookupurl })})`);
+    eq(['https://{ioc}/', 'https://{ioc}:80', 'https://{ioc_raw}.t.com/', 'https://t.com', 'https://{ioc}.t.com/', 'https://t.com/{ioc_raw}', 'https://t.com/?q=', ''].map(opens), [true, true, true, true, false, false, false, false]);
+    submitSource('Raw', 'https://e.com', 'http://{ioc_raw}/');
+    setInput('8.8.8.8'); w.eval('app.selected.ip = [app.customSources[0].id]'); w.setFocus('ip'); w.executeInvestigation();
+    ok($('warning-modal').classList.contains('open'), 'no warning'); eq(w.opened, []);
+});
+test('custom source with placeholders: saved, reloaded, previewed', async () => {
+    submitSource('T', 'https://t.com', 'https://{ioc}.t.com/x?y={ioc_raw}');
+    const custom_sources = localStorage.getItem('totalosint_custom_sources');
+    await load({ custom_sources }); eq(toasts(), []); eq(get('app.customSources.length'), 1);
+    w.setFocus('ip'); w.toggleSourceEditMode();
+    w.document.querySelector('[data-action="edit"]').click();
+    const preview = () => $('src-preview').innerText;
+    eq(preview(), 'Preview: https://8.8.8.8.t.com/x?y=8.8.8.8');
+    const type = v => { $('src-lookup').value = v; $('src-lookup').dispatchEvent(new w.Event('input', { bubbles: true })); };
+    type('https://t.com/?q='); eq(preview(), 'Preview: https://t.com/?q=8.8.8.8');
+    w.setFocus('cve'); eq(preview(), 'Preview: https://t.com/?q=CVE-2024-3400');
+    type('javascript:x'); ok(preview().includes('must start with http'), preview());
+    type(''); eq(preview(), '');
+});
+test('report covers Email and CVE, and leaves out references that do not apply', () => {
+    setInput('user@corp.com CVE-2024-3400 https://evil.com/a');
+    w.eval("app.settings.overlap = 'separate'"); w.analyzeInput();
+    w.eval("app.selected.domain = ['VT']; app.selected.cve = ['NVD']");
+    w.openReportModal();
+    const out = () => $('report-output').value;
+    ['===== Emails =====', 'Email: user[@]corp[.]com', '===== CVEs =====', 'nvd[.]nist[.]gov/vuln/detail/CVE-2024-3400', 'URL: hxxps[://]evil[.]com/a']
+        .forEach(x => ok(out().includes(x), `missing ${x} in ${out()}`));
+    eq(out().split('References:').length - 1, 1, 'full:'); ok(!/^- *$/m.test(out()), 'empty reference');
+    $('fmt-simple-btn').click(); $('rep-simple-refs').click();
+    eq(out().split('References:').length - 1, 1, 'simple:');
+    $('rep-inc-email').click(); ok(!out().includes('Emails'), 'Email box does nothing');
+});
+
+// --- Presets: defaults, migration and buttons ---
+// fetch() cannot read file: URLs, XMLHttpRequest can.
+function fixture(name) {
+    const x = new XMLHttpRequest();
+    x.open('GET', 'fixtures/' + name, false); x.overrideMimeType('text/plain; charset=utf-8'); x.send();
+    return x.responseText.replace(/\r\n/g, '\n').replace(/\n$/, '');
+}
+const NONE = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+test('new users get seeds, and Preset 1 is selected', async () => {
+    const seeds = { ip: ['AIPDB', 'VT'], domain: ['VT', 'USIO'], hash: ['VT', 'MLBZ'], email: [], cve: [], bookmarks: [] };
+    CATS.forEach(cat => {
+        eq(get(`app.presets.${cat}`), { ...NONE, 1: seeds[cat] }, cat);
+        eq(get(`app.selected.${cat}`).sort(), [...seeds[cat]].sort(), cat + ' selected:');
+    });
+    w.setFocus('ip'); w.togglePreset('AIPDB', 1); w.togglePreset('VT', 1);
+    await load({ presets: localStorage.getItem('totalosint_presets'), settings: localStorage.getItem('totalosint_settings') });
+    eq(get('[app.presets.ip, app.selected.ip]'), [NONE, []], 'cleared preset came back:');
+});
+const CATS = ['ip', 'domain', 'hash', 'email', 'cve', 'bookmarks'];
+test('stored Preset 1 is selected on load, without Raw IOC', async () => {
+    await load({ settings: { schemaVersion: 3 }, presets: { ip: { 1: ['CENS', 'DIRECT_OPEN'], 2: ['VT'] }, bookmarks: { 1: ['BING'] } } });
+    eq(get('[app.selected.ip, app.selected.domain, app.selected.bookmarks]'), [['CENS'], [], ['BING']]);
+    eq($('stat-sel').innerText, '1');
+});
+const V2_MIGRATED = {
+    ip: { ...NONE, 3: ['VT', 'AIPDB'], 4: ['CENS'], 6: ['CUST1'] }, domain: { ...NONE, 6: ['USIO'] },
+    hash: NONE, email: NONE, cve: NONE, bookmarks: { ...NONE, 3: ['BING'] }
+};
+test('migration: v2 storage', async () => {
+    await load(JSON.parse(fixture('storage-v2.json')));
+    eq(get('app.presets'), V2_MIGRATED); eq(toasts(), []);
+    eq(get('[app.settings.theme, app.customSources.length, app.selected.ip]'), ['light', 1, []]);
+    const stored = k => JSON.parse(localStorage.getItem('totalosint_' + k));
+    eq([stored('settings').schemaVersion, stored('presets')], [3, V2_MIGRATED], 'stored:');
+    await load({ settings: stored('settings'), presets: stored('presets'), custom_sources: stored('custom_sources') });
+    eq(get('app.presets'), V2_MIGRATED, 'second load:');
+    // The version was lost, or never written, after the presets were already migrated.
+    await load({ presets: stored('presets'), custom_sources: stored('custom_sources') });
+    eq(get('app.presets'), V2_MIGRATED, 'run twice:');
+});
+test('migration: v2 backup, and v3 backup unchanged', () => {
+    const { presets, custom_sources } = JSON.parse(fixture('storage-v2.json'));
+    restore({ schemaVersion: 2, presets, customSources: custom_sources }); eq(get('app.presets'), V2_MIGRATED);
+    restore({ schemaVersion: 3, presets: { ip: { 1: ['VT'], 5: ['CENS'] } } }); eq(get('app.presets.ip'), { ...NONE, 1: ['VT'], 5: ['CENS'] });
+});
+test('six preset buttons apply their preset', () => {
+    w.setFocus('ip');
+    const ids = ['VT', 'AIPDB', 'CENS', 'SHDN', 'SPUR', 'TLS'];
+    ids.forEach((id, i) => w.eval(`app.presets.ip[${i + 1}] = ['${id}']`));
+    const btns = [...w.document.querySelectorAll('.preset-filter-btn')];
+    eq(btns.map(b => b.getAttribute('aria-label')), ['purple', 'blue', 'green', 'yellow', 'orange', 'red'].map((c, i) => `Preset ${i + 1}, ${c}`));
+    btns.forEach((b, i) => { b.click(); eq(get('app.selected.ip'), [ids[i]]); });
+    eq(new Set(btns.map(b => w.getComputedStyle(b).backgroundColor)).size, 6, 'colors:');
+});
+test('preset bar: six segments, name centered, clicks', () => {
+    w.setFocus('ip'); w.eval("app.presets.ip[1] = ['VT']; app.presets.ip[2] = ['VT']; app.presets.ip[6] = []"); w.renderContext();
+    const btn = () => [...w.document.querySelectorAll('.source-btn')].find(b => b.textContent.includes('VirusTotal'));
+    const check = mode => {
+        const segs = [...btn().querySelectorAll('.src-preset-dot')], box = btn().getBoundingClientRect(), bar = btn().querySelector('.src-preset-bar').getBoundingClientRect();
+        eq(segs.map(x => x.classList.contains('active')), [true, true, false, false, false, false], mode);
+        const range = w.document.createRange(); range.selectNodeContents(btn().querySelector('.src-name'));
+        const name = range.getBoundingClientRect();
+        const bottom = mode === 'edit' ? bar.top : box.bottom; // in edit mode the bar takes space of its own
+        ok(Math.abs((name.top + name.bottom) / 2 - (box.top + bottom) / 2) <= 1, `${mode}: name is off center`);
+        ok(name.bottom <= bar.top + 2, `${mode}: bar covers the name`);
+        ok(Math.abs(bar.bottom - box.bottom) <= 1.5 && bar.width > box.width - 3, `${mode}: bar is not along the bottom edge`);
+    };
+    check('normal'); w.toggleSourceEditMode(); check('edit');
+    btn().querySelector('[data-preset="6"]').click(); eq(get('app.presets.ip[6]'), ['VT']);
+});
+
+// --- Selected list ---
+test('selected list: chips, count, deselect and summary', () => {
+    w.setFocus('ip'); w.eval("app.selected.ip = ['VT', 'AIPDB', 'CENS']"); w.renderContext();
+    const chips = () => [...w.document.querySelectorAll('.sel-chip')].map(c => c.textContent);
+    eq(chips(), ['VirusTotal', 'AbuseIPDB', 'Censys']); eq(w.document.querySelector('.sel-count').textContent, '3 selected');
+    eq($('sel-summary').textContent, '3 selected: VirusTotal, AbuseIPDB, +1');
+    // The test frame is 390 px wide, so the summary is the visible one.
+    const shown = id => w.getComputedStyle($(id)).display !== 'none';
+    eq([shown('sel-summary'), shown('sel-chips')], [true, false]);
+    $('sel-summary').click(); eq([shown('sel-chips'), $('sel-summary').getAttribute('aria-expanded')], [true, 'true']);
+    w.toggleSourceEditMode();
+    w.document.querySelector('.sel-chip').click();
+    eq(get('app.selected.ip'), ['AIPDB', 'CENS']); eq($('stat-sel').innerText, '2'); ok(get('app.editMode'), 'edit mode closed');
+    eq($('sel-summary').textContent, '2 selected: AbuseIPDB, Censys');
+    w.document.querySelector('.sel-chip').click(); w.document.querySelector('.sel-chip').click();
+    eq([chips(), $('sel-summary').textContent, shown('sel-chips'), shown('ctx-grid')], [[], '0 selected. Pick sources or a preset.', false, true]);
+});
+test('a deleted source is no longer selected', async () => {
+    await load({ custom_sources: [SRC], settings: { schemaVersion: 3 }, presets: { ip: { 1: ['CUST1', 'VT'] } } });
+    w.confirm = () => true; w.setFocus('ip'); eq(get('app.selected.ip.length'), 2);
+    w.toggleSourceEditMode(); w.document.querySelector('[data-action="edit"]').click(); w.deleteSource();
+    eq(get('app.selected.ip'), ['VT']); eq($('stat-sel').innerText, '1');
+});
+
+// --- Report text ---
+const report = () => $('report-output').value;
+const REPORT_INPUT = `8.8.8.8 2606:4700::1111 evil.example.com https://bad.example.org/a?x=1 user@corp.com CVE-2024-3400\n${MD5} da39a3ee5e6b4b0d3255bfef95601890afd80709 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`;
+test('report: default Full and Simple text matches the fixtures', () => {
+    setInput(REPORT_INPUT); w.updateVerdictStatus('8.8.8.8', 'Clean'); w.updateVerdictNote('8.8.8.8', 'resolver');
+    w.openReportModal(); eq(report(), fixture('report-full.txt'), 'full:');
+    $('fmt-simple-btn').click(); eq(report(), fixture('report-simple.txt'), 'simple:');
+});
+test('report: query line', () => {
+    setInput('8.8.8.8 evil.com CVE-2024-3400'); w.openReportModal(); $('fmt-simple-btn').click();
+    setControl('rep-quote', '"'); setControl('rep-list-style', 'query-or');
+    eq(report(), '"8[.]8[.]8[.]8" or "evil[.]com" or "CVE-2024-3400"');
+    setControl('rep-defang', false); setControl('rep-list-style', 'query-and'); eq(report(), '"8.8.8.8" and "evil.com" and "CVE-2024-3400"');
+    setControl('rep-quote', ''); setControl('rep-list-style', 'query-comma'); eq(report(), '8.8.8.8, evil.com, CVE-2024-3400');
+    setControl('rep-inc-domain', false); eq(report(), '8.8.8.8, CVE-2024-3400');
+    setControl('rep-simple-refs', true); eq(report(), '8.8.8.8, CVE-2024-3400\n\nReferences:\n- https://www.abuseipdb.com/check/8.8.8.8\n- https://www.virustotal.com/gui/ip-address/8.8.8.8');
+    eq(get('app.settings.report.listStyle'), 'query-comma');
+});
+test('report: edits are kept until an option change is confirmed', async () => {
+    let answer = false, asked = 0;
+    w.confirm = () => { asked++; return answer; };
+    const type = text => { $('report-output').value = text; $('report-output').dispatchEvent(new w.Event('input', { bubbles: true })); $('report-output').dispatchEvent(new w.Event('change', { bubbles: true })); };
+    const noted = () => !$('rep-edited').classList.contains('hidden');
+    setInput('8.8.8.8'); w.openReportModal();
+    ok(!$('report-output').readOnly, 'read-only');
+    const original = report();
+    setControl('rep-space', true); setControl('rep-space', false); eq([asked, noted()], [0, false], 'unedited:');
+    type('mine'); eq([report(), noted()], ['mine', true]);
+    setControl('rep-verdict', false); eq([report(), $('rep-verdict').checked, asked], ['mine', true, 1], 'checkbox refused:');
+    setControl('rep-sep-type', 'eq'); eq([report(), $('rep-sep-type').value, asked], ['mine', 'newline', 2], 'select refused:');
+    $('fmt-simple-btn').click(); eq([report(), $('rep-mode').value, asked], ['mine', 'full', 3], 'format refused:');
+    $('fmt-full-btn').click(); eq([report(), asked], ['mine', 3], 'same format:');
+    eq(get('app.settings.report.verdict ?? null'), null, 'refused option was saved:');
+    w.toggleGlobalDefang(false); w.toggleGlobalDefang(true); setInput('8.8.8.8 1.1.1.1'); w.openReportModal(); eq(report(), 'mine', 'reopened:');
+    w.copyReport(); await sleep(0); eq(w.clip.text, 'mine');
+    w.eval("app.selected.bookmarks = ['BING']"); w.setFocus('bookmarks'); w.openReportModal(); ok(report().includes('bing.com'), 'edit leaked into the bookmarks report'); w.setFocus('ip');
+    answer = true; w.openReportModal(); setControl('rep-verdict', false); ok(!/mine|Verdict/.test(report()) && report().includes('1[.]1'), 'not rebuilt: ' + report()); eq(noted(), false);
+    type('again'); w.regenerateReport(); ok(report().includes('1[.]1') && !noted(), 'not regenerated'); eq(asked, 4);
+    type(''); eq(report(), ''); w.openReportModal(); eq(report(), '', 'emptied text:');
+    w.hardReset(); setInput('8.8.8.8'); w.openReportModal(); setControl('rep-verdict', true); eq(report(), original, 'after Clear All:');
+});
+test('load: saved Refs preference does not break startup', async () => {
+    await load({ settings: { schemaVersion: 3, report: { format: 'simple', simpleRefs: true } } });
+    ok(w.document.querySelectorAll('.source-btn').length > 0, 'the app did not start');
+});
+
+test('report: Simple with Refs lists only categories that have entities', () => {
+    setInput('8.8.8.8'); w.openReportModal(); $('fmt-simple-btn').click(); setControl('rep-simple-refs', true);
+    eq(report().match(/=====.*=====/g), ['===== IP Addresses =====']);
+    setInput(''); w.openReportModal(); eq(report().match(/=====.*=====/g), ['===== IP Addresses =====', '===== Domain / URLs =====', '===== Hashes ====='], 'no entities:');
+});
+
+// --- Accessibility ---
+const SEEN = { schemaVersion: 3, guideSeen: true };
+const CONTROLS = 'button, input:not([type="hidden"]), select, textarea, a[href], [role="button"], [role="switch"]';
+const press = (key, opts = {}, el = w.document.activeElement) => {
+    const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...opts });
+    el.dispatchEvent(e); return e.defaultPrevented;
+};
+const focused = () => w.document.activeElement;
+const describe = el => el.outerHTML.replace(/\s+/g, ' ').slice(0, 110);
+const visible = root => [...root.querySelectorAll(CONTROLS)].filter(el => el.getClientRects().length && !el.disabled);
+const accessibleName = el => (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(' ').map(id => $(id)?.textContent || '').join(' ').trim()
+    || [...(el.labels || [])].map(l => l.textContent).join(' ') || (['BUTTON', 'A'].includes(el.tagName) ? el.textContent : '')).trim();
+// Puts the app in a state that shows every kind of control.
+async function loadBusy(edit = false) {
+    await load({ settings: SEEN, custom_sources: [SRC], favorites: { ip: ['VT'] }, presets: { ip: { 1: ['VT', 'CUST1'] } } });
+    setInput('8.8.8.8 10.0.0.5 evil.com'); w.updateVerdictStatus('8.8.8.8', 'Clean'); w.toggleDisable('10.0.0.5');
+    if (edit) w.toggleSourceEditMode();
+}
+const DIALOGS = {
+    'report-modal': () => w.openReportModal(), 'settings-modal': () => w.openSettings(),
+    'warning-modal': () => w.confirmClearAll(), 'guide-modal': () => w.openGuide()
+};
+test('a11y: every control is native, named, in the tab order and not nested', async () => {
+    for (const edit of [false, true]) {
+        await loadBusy(edit);
+        if (edit) w.openAddSource();
+        const all = [...w.document.querySelectorAll(CONTROLS + ', [onclick], [tabindex]')];
+        ok(all.length > 100, 'only ' + all.length);
+        all.forEach(el => {
+            ok(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(el.tagName), 'not native: ' + describe(el));
+            ok(!el.hasAttribute('tabindex'), 'tabindex: ' + describe(el));
+            if (el.type !== 'hidden') ok(/[a-z]{2}/i.test(accessibleName(el)), 'no name: ' + describe(el));
+            ok(!el.parentElement.closest('button, a, [role="button"]'), 'nested: ' + describe(el));
+            if (['BUTTON', 'A'].includes(el.tagName) && !/[a-z]{2}/i.test(el.textContent)) ok(el.getAttribute('aria-label'), 'icon without aria-label: ' + describe(el));
+        });
+        const ids = [...w.document.querySelectorAll('[id]')].map(el => el.id); eq(ids.length, new Set(ids).size, 'duplicate IDs:');
+        w.document.querySelectorAll('[for], [aria-labelledby], [aria-describedby], [aria-controls]').forEach(el => ['for', 'aria-labelledby', 'aria-describedby', 'aria-controls'].forEach(a =>
+            (el.getAttribute(a) || '').split(' ').filter(Boolean).forEach(id => ok($(id), `${a} points nowhere: ${id}`))));
+    }
+});
+test('a11y: text fields have a real label', async () => {
+    await loadBusy();
+    ['raw-input', 'src-name', 'src-url', 'src-lookup', 'backup-area', 'ent-IPv4-0-note', 'ent-IPv4-0-verdict'].forEach(id => ok($(id).labels.length, id));
+});
+test('a11y: every control shows a focus ring', async () => {
+    const check = root => visible(root).forEach(el => {
+        el.focus(); eq(focused() === el, true, 'cannot focus ' + describe(el));
+        const ring = w.getComputedStyle(el.closest('.toggle-switch') ? el.nextElementSibling : el);
+        ok(ring.outlineStyle === 'solid' && parseFloat(ring.outlineWidth) >= 2, `no ring (${ring.outline}): ${describe(el)}`);
+    });
+    for (const edit of [false, true]) { await loadBusy(edit); if (edit) w.openAddSource(); check(w.document); }
+    for (const [id, open] of Object.entries(DIALOGS)) { await loadBusy(); open(); check($(id)); }
+});
+test('a11y: switches and pressed buttons report their state', async () => {
+    await loadBusy();
+    const attr = (key, name) => w.document.querySelector(`[data-key="${key}"]`).getAttribute(name);
+    const click = key => w.document.querySelector(`[data-key="${key}"]`).click();
+    eq([attr('toggle:8.8.8.8', 'aria-checked'), attr('toggle:10.0.0.5', 'aria-checked'), attr('all:IPv4', 'aria-checked')], ['true', 'false', 'true']);
+    click('all:IPv4'); eq([attr('toggle:8.8.8.8', 'aria-checked'), attr('all:IPv4', 'aria-checked')], ['false', 'false']);
+    eq(attr('expand:10.0.0.5', 'aria-expanded'), 'false'); click('expand:10.0.0.5'); eq(attr('expand:10.0.0.5', 'aria-expanded'), 'true');
+    click('expand:10.0.0.5'); eq(attr('expand:10.0.0.5', 'aria-expanded'), 'false');
+    click('card:domain'); eq([get('app.focusedType'), attr('card:domain', 'aria-pressed'), attr('card:ip', 'aria-pressed')], ['domain', 'true', 'false']);
+    click('card:ip'); eq(attr('src:VT', 'aria-pressed'), 'true'); click('src:VT'); eq([attr('src:VT', 'aria-pressed'), get('app.selected.ip')], ['false', ['CUST1']]);
+    w.toggleSourceEditMode(); eq($('ctx-edit-toggle').getAttribute('aria-pressed'), 'true');
+    eq([attr('fav:VT', 'aria-pressed'), attr('preset1:VT', 'aria-pressed'), attr('preset2:VT', 'aria-pressed')], ['true', 'true', 'false']);
+    $('theme-card-light').click(); eq([$('theme-card-light').getAttribute('aria-pressed'), $('theme-card-dark').getAttribute('aria-pressed')], ['true', 'false']);
+    w.setRepFormat('simple'); eq([$('fmt-full-btn').getAttribute('aria-pressed'), $('fmt-simple-btn').getAttribute('aria-pressed')], ['false', 'true']);
+});
+test('a11y: focus survives a rebuild', async () => {
+    await loadBusy();
+    const use = key => { const el = w.document.querySelector(`[data-key="${key}"]`); el.focus(); el.click(); eq(focused().dataset.key, key); ok(focused().isConnected, 'detached'); };
+    ['expand:8.8.8.8', 'toggle:8.8.8.8', 'all:IPv4', 'copy:evil.com', 'card:ip', 'src:VT'].forEach(use);
+    use('expand:8.8.8.8'); w.document.querySelector('[data-key="verdict:8.8.8.8"]').focus();
+    w.updateVerdictStatus('8.8.8.8', 'Malicious'); eq(focused().dataset.key, 'verdict:8.8.8.8');
+    w.toggleSourceEditMode(); ['fav:VT', 'preset3:VT'].forEach(use);
+    w.document.querySelector('[data-key="edit:CUST1"]').click(); eq(focused().id, 'src-name'); w.closeSourceForm(); eq(focused().dataset.key, 'edit:CUST1');
+    w.openAddSource(); eq(focused().id, 'src-name'); w.closeSourceForm(); eq(focused().textContent.includes('Add Custom Source'), true);
+});
+test('dialogs: role, name, focus in, trap, Escape, focus back', async () => {
+    eq([...w.document.querySelectorAll('.modal-overlay')].map(m => m.id).sort(), Object.keys(DIALOGS).sort());
+    for (const [id, open] of Object.entries(DIALOGS)) {
+        await loadBusy();
+        const box = $(id).querySelector('.modal'), opener = w.document.querySelector('[title="Settings"]');
+        eq([box.getAttribute('role'), box.getAttribute('aria-modal')], ['dialog', 'true'], id); ok($(box.getAttribute('aria-labelledby')).textContent.trim(), id + ' has no title');
+        opener.focus(); open();
+        ok(box.contains(focused()), id + ': focus is outside');
+        const all = visible(box), first = all[0], last = all[all.length - 1];
+        last.focus(); ok(press('Tab'), id); ok(focused() === first, id + ': Tab left the dialog');
+        ok(press('Tab', { shiftKey: true }), id); ok(focused() === last, id + ': Shift+Tab left the dialog');
+        $('raw-input').focus(); press('Tab'); ok(focused() === first, id + ': focus was not pulled back');
+        press('Escape'); ok(!$(id).classList.contains('open'), id + ' stayed open'); ok(focused() === opener, id + ': focus not returned');
+    }
+});
+test('dialogs: Escape closes only the topmost, and closing twice is harmless', async () => {
+    await loadBusy(); w.openSettings(); const reset = [...$('settings-modal').querySelectorAll('button')].find(b => b.textContent.includes('Reset Site'));
+    reset.focus(); reset.click(); ok(focused().textContent.includes('Cancel'), 'Cancel is not focused');
+    press('Escape'); eq([$('warning-modal').classList.contains('open'), $('settings-modal').classList.contains('open')], [false, true]); ok(focused() === reset, 'focus not returned');
+    w.closeDialog('warning-modal'); press('Escape'); ok(!$('settings-modal').classList.contains('open'), 'settings stayed open'); press('Escape');
+});
+test('shortcuts: / and Alt+Shift+1 to 6', async () => {
+    await loadBusy(); w.eval("app.presets.ip[6] = ['CENS']");
+    const alt = { altKey: true, shiftKey: true }, settings = w.document.querySelector('[title="Settings"]');
+    settings.focus(); ok(press('/'), '/ typed'); eq(focused().id, 'raw-input'); ok(!press('/'), '/ is blocked in the text field');
+    // AZERTY and Mac layouts give another key for the same code.
+    ok(press('Ç', { ...alt, code: 'Digit6' })); eq(get('app.selected.ip'), ['CENS']);
+    press('!', { ...alt, code: 'Digit1' }); eq(get('app.selected.ip').sort(), ['CUST1', 'VT']);
+    ok(!press('7', { ...alt, code: 'Digit7' }) && !press('6', { ...alt, ctrlKey: true, code: 'Digit6' }) && !press('6', { altKey: true, code: 'Digit6' }), 'wrong combination used');
+    settings.focus(); w.openSettings(); press('/'); press('6', { ...alt, code: 'Digit6' }); ok(focused().id !== 'raw-input', '/ left the dialog'); eq(get('app.selected.ip').length, 2, 'in a dialog:');
+});
+test('guide: shown once, reopened with ?, choice is stored', async () => {
+    const open = () => $('guide-modal').classList.contains('open'), stored = () => JSON.parse(localStorage.getItem('totalosint_settings'));
+    ok(open(), 'not shown on the first visit'); eq($('guide-modal').querySelectorAll('li').length, 5); ok($('guide-hide').checked);
+    eq(stored().guideSeen ?? null, null, 'stored before closing:');
+    $('guide-hide').click(); press('Escape'); ok(!open()); eq(focused().id, 'raw-input'); eq(stored().guideSeen, false);
+    await load({ settings: stored() }); ok(open(), 'not shown again'); ok(!$('guide-hide').checked); $('guide-hide').click(); w.closeDialog('guide-modal'); eq(stored().guideSeen, true);
+    await load({ settings: stored() }); ok(!open(), 'shown twice');
+    w.document.querySelector('[title="Quick guide"]').click(); ok(open(), '? does nothing'); ok($('guide-hide').checked);
+});
+test('live regions: toasts and counts', async () => {
+    await loadBusy(); const live = () => $('live-counts').textContent;
+    eq([$('toast-container').getAttribute('role'), $('live-counts').getAttribute('role')], ['status', 'status']);
+    await sleep(1100); eq(live(), '2 entities. Sources (IP): 2 selected.');
+    w.toggleDisable('8.8.8.8'); w.setFocus('domain'); eq(live(), '2 entities. Sources (IP): 2 selected.', 'not throttled:');
+    await sleep(1100); eq(live(), '1 entity. Sources (DOMAIN): 0 selected.');
+    await load({ settings: SEEN }); await sleep(1100); eq(live(), '', 'on load:');
+});
+test('hints: empty Workbench and Sources', async () => {
+    await load({ settings: SEEN }); const hint = () => w.document.querySelector('#stack-list .empty-hint')?.textContent ?? '';
+    ok(hint().startsWith('Paste')); ok($('sel-chips').textContent.includes('Pick sources'));
+    setInput('nothing here'); ok(hint().startsWith('No entities')); w.toggleShowLocal(false); setInput('10.0.0.5'); ok(hint().includes('hidden'));
+    setInput('8.8.8.8'); eq(hint(), ''); w.eval("app.selected.ip = ['VT']"); w.renderContext(); ok(!$('sel-chips').textContent.includes('Pick'));
+});
+test('zoom is allowed and reduced motion is respected', () => {
+    eq(w.document.querySelector('meta[name="viewport"]').content, 'width=device-width, initial-scale=1.0');
+    const rules = [...w.document.styleSheets[0].cssRules].filter(r => r.media?.mediaText.includes('prefers-reduced-motion'));
+    ok(rules.length === 1 && /transition:\s*none\s*!important/.test(rules[0].cssText), 'no reduced motion rule');
+});
+
+// --- Colors ---
+const ACCENTS = ['blue', 'teal', 'violet', 'amber', 'rose', 'green'];
+function parseColor(c) {
+    const n = c.match(/-?[\d.]+(?:e-?\d+)?/g).map(Number), srgb = c.startsWith('color(srgb');
+    ok(srgb || c.startsWith('rgb'), 'unknown color ' + c);
+    return [...n.slice(0, 3).map(x => srgb ? x * 255 : x), n[3] ?? 1];
+}
+const mix = (under, over, alpha) => under.map((x, i) => x + (over[i] - x) * alpha);
+const luminance = rgb => rgb.map(x => x / 255).map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0);
+const ratio = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+// WCAG contrast of an element's text with everything behind it, including see-through backgrounds and opacity.
+function contrast(el, pseudo) {
+    const chain = []; for (let x = el; x; x = x.parentElement) chain.unshift(x);
+    let bg = [255, 255, 255]; const groups = [];
+    chain.forEach(x => {
+        const cs = w.getComputedStyle(x), [r, g, b, a] = parseColor(cs.backgroundColor);
+        if (cs.opacity < 1) groups.unshift([bg, Number(cs.opacity)]);
+        bg = mix(bg, [r, g, b], a);
+    });
+    const [r, g, b, a] = parseColor(w.getComputedStyle(el, pseudo).color);
+    let fg = mix(bg, [r, g, b], a);
+    groups.forEach(([behind, alpha]) => { fg = mix(behind, fg, alpha); bg = mix(behind, bg, alpha); });
+    return ratio(fg, bg);
+}
+// Disabled controls are exempt in WCAG. Emoji have their own colors.
+function checkContrast(root, label) {
+    let count = 0;
+    const check = (el, pseudo) => { count++; const c = contrast(el, pseudo); ok(c >= 4.5, `${label}: ${c.toFixed(2)} ${pseudo || ''} ${describe(el)}`); };
+    root.querySelectorAll('*').forEach(el => {
+        if (!el.getClientRects().length || el.closest('script, option, .input-backdrop, .ent-row.disabled, .disabled-label') || el.matches(':disabled')) return;
+        if (el.matches('textarea, select, input:not([type="checkbox"])')) { check(el); if (el.placeholder) check(el, '::placeholder'); }
+        else if ([...el.childNodes].some(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.data))) check(el);
+    });
+    return count;
+}
+const COLOR_STATES = {
+    busy: () => loadBusy(), edit: async () => { await loadBusy(true); w.openAddSource(); },
+    empty: () => load({ settings: SEEN }),
+    ...Object.fromEntries(Object.entries(DIALOGS).map(([id, open]) => [id, async () => { await loadBusy(); open(); }]))
+};
+// Calls fn for each theme and accent. Transitions are off, or the colors would be read halfway.
+function stopTransitions() {
+    const style = w.document.createElement('style'); style.textContent = '* { transition: none !important; }'; w.document.head.append(style);
+}
+function eachLook(fn) {
+    stopTransitions();
+    for (const theme of ['dark', 'light']) for (const accent of ACCENTS) { w.setTheme(theme); w.setAccent(accent); fn(`${theme} ${accent}`); }
+}
+test('contrast: the checker itself', () => {
+    eq([ratio([0, 0, 0], [255, 255, 255]), ratio([255, 255, 255], [118, 118, 118])].map(x => x.toFixed(2)), ['21.00', '4.54']);
+    const el = w.document.createElement('p'); el.style.cssText = 'color:#777; background:#fff'; w.document.body.append(el);
+    eq(contrast(el).toFixed(2), '4.48'); el.style.color = '#000'; el.style.opacity = 0.5; ok(contrast(el) < 6, 'opacity ignored');
+});
+Object.entries(COLOR_STATES).forEach(([name, open]) => test(`contrast: text is at least 4.5:1 (${name})`, async () => {
+    await open();
+    eachLook(look => ok(checkContrast(w.document.body, look) > 15, 'too little text checked'));
+}));
+test('contrast: colored buttons, hover, toasts and highlights', async () => {
+    await loadBusy();
+    ['success', 'error', 'warning', 'info'].forEach(t => w.showToast('Text', t));
+    const probe = w.document.createElement('span'); w.document.body.append(probe);
+    eachLook(look => {
+        const pair = (fg, bg, min = 4.5) => {
+            probe.style.color = fg; probe.style.background = bg; const c = contrast(probe);
+            ok(c >= min, `${look}: ${fg} on ${bg} is ${c.toFixed(2)}`);
+        };
+        ['--accent', '--accent-hover', '--danger', '--success'].forEach(v => pair('white', `var(${v})`));
+        ['--bg-panel', '--bg-body', '--bg-subheader'].forEach(v => pair('var(--accent-line)', `var(${v})`));
+        const [hr, hg, hb, ha] = (probe.style.background = 'var(--hl-active)', parseColor(w.getComputedStyle(probe).backgroundColor));
+        const body = parseColor(w.getComputedStyle(w.document.body).backgroundColor).slice(0, 3);
+        const c = ratio(parseColor(w.getComputedStyle($('raw-input')).color).slice(0, 3), mix(body, [hr, hg, hb], ha));
+        ok(c >= 4.5, `${look}: highlighted raw text is ${c.toFixed(2)}`);
+        const shown = [...w.document.querySelectorAll('.toast')]; eq(shown.length, 4);
+        shown.forEach(t => { t.classList.add('visible'); ok(contrast(t) >= 4.5, `${look}: ${t.className} is ${contrast(t).toFixed(2)}`); });
+    });
+});
+test('accent: applied, saved, restored from a backup, and no fixed blue', async () => {
+    await load({ settings: SEEN }); eq(w.document.body.dataset.accent, 'blue');
+    const color = () => w.getComputedStyle(w.document.querySelector('.toolbar .btn-primary')).backgroundColor;
+    const seen = new Set();
+    eachLook(() => seen.add(color())); eq(seen.size, 6, 'colors:');
+    $('accent-teal').click(); const teal = color();
+    eq(ACCENTS.map(a => $('accent-' + a).getAttribute('aria-pressed')), ACCENTS.map(a => String(a === 'teal')));
+    w.generateBackup(); const text = $('backup-area').value; eq(JSON.parse(text).settings.accent, 'teal');
+    await load({ settings: JSON.parse(localStorage.getItem('totalosint_settings')) }); stopTransitions(); eq([w.document.body.dataset.accent, color()], ['teal', teal]);
+    $('accent-rose').click(); $('backup-area').value = text; w.restoreBackup(); eq([w.document.body.dataset.accent, get('app.settings.accent')], ['teal', 'teal']);
+    await load({ settings: { ...SEEN, accent: 'x' } }); eq(get('app.settings.accent'), 'blue');
+    const css = w.document.querySelector('style').textContent; ok(!/59, 130, 246|37, 99, 235|#020617|#1e293b|#162032|#0f172a/i.test(css), 'old color left');
+});
+test('focus rings of the sub-toolbar buttons are not covered', () => {
+    w.document.querySelectorAll('.pane-header-container').forEach(h => {
+        const cs = w.getComputedStyle(h); eq([cs.position, cs.zIndex, cs.overflow], ['relative', '3', 'visible']);
+    });
+});
+
+test('small screens: the source form is not cut off', async () => {
+    await loadBusy(true); w.openEditSource('ip', 'CUST1');
+    const pane = $('pane-right').getBoundingClientRect(), form = $('add-source-panel').getBoundingClientRect();
+    ok($('pane-right').scrollHeight <= pane.height + 1 && form.top >= pane.top && form.bottom <= pane.bottom + 1, `form ${form.top} to ${form.bottom}, pane ${pane.top} to ${pane.bottom}`);
+    w.closeSourceForm(); eq($('pane-right').getBoundingClientRect().height, 220);
+});
+
+// --- Runner ---
+const LOOKUP_ITEMS = [
+    ['ip', 'IPv4', '8.8.8.8'],
+    ['domain', 'Domain', 'evil.example.com'],
+    ['domain', 'URL', 'https://evil.example.com/a/b.php?x=1&y=2'],
+    ['hash', 'SHA-256', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855']
+];
+function dumpLookups() {
+    return LOOKUP_ITEMS.flatMap(([cat, sub, val]) => [`# ${sub} ${val}`,
+        ...get(`sources.${cat}.map(s => s.id + '\\t' + (buildSourceUrl(s, ${JSON.stringify(val)}, '${sub}', '${cat}', false) || '(not applicable)'))`).sort()
+    ]).join('\n');
+}
+
+(async () => {
+    // On a real origin this page would overwrite the visitor's saved settings.
+    if (location.protocol !== 'file:') { out.textContent = 'Run this page from disk. See tools/README.md.'; return; }
+    const saved = KEYS.map(k => [k, localStorage.getItem(k)]);
+    try {
+        await load();
+        if (new URLSearchParams(location.search).get('dump') === 'lookups') { out.textContent = dumpLookups(); return; }
+        const failures = [];
+        // ?part=2/4 runs every fourth test, starting with the second. All parts together run every test once.
+        const part = new URLSearchParams(location.search).get('part'), [index, parts] = (part || '1/1').split('/').map(Number);
+        if (!(index >= 1 && index <= parts)) throw new Error('bad part: ' + part);
+        const chosen = tests.filter((t, i) => i % parts === index - 1);
+        for (const [name, fn] of chosen) {
+            try { await load(); await fn(); } catch (e) { failures.push(`FAIL ${name}: ${e.message}`); }
+        }
+        out.textContent = [`RESULT: PASS ${chosen.length - failures.length} / FAIL ${failures.length}${part ? ` (part ${part} of ${tests.length} tests)` : ''}`, ...failures].join('\n');
+    } catch (e) {
+        out.textContent = 'RESULT: ERROR ' + e.message;
+    } finally {
+        saved.forEach(([k, v]) => v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v));
+    }
+})();
+</script>
+</body>
+</html>
