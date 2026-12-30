@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- Lookup and bookmark tabs can no longer reach or redirect the TotalOSINT tab.
+- A Content Security Policy makes the browser block all requests from the page.
+- Spell-check services and form restore are turned off on fields that hold case data.
+- Lookups ask first before sending local values, or URLs that may hold a token.
+- Indicators inside report notes are defanged.
+- A custom lookup URL with extra slashes before the IOC now shows the Raw IOC warning.
+
 ## 2.0.0 - 2026-12-28
 
 ### Before you update

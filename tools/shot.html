@@ -30,7 +30,8 @@ frame.onload = () => {
     if (state === 'settings') w.openSettings();
     if (!['busy', 'form', 'selected', 'report'].includes(state)) return;
     w.document.getElementById('raw-input').value = 'Login from 8.8.8.8 and 10.0.0.5\nGET https://evil.example.com/a/b.php?x=1\nhost bad.example.org\nmd5 d41d8cd98f00b204e9800998ecf8427e';
-    w.eval(`
+    const run = code => { const s = w.document.createElement('script'); s.textContent = code; w.document.head.appendChild(s); };
+    run(`
         app.customSources = [{ id: 'CUST1', type: 'ip', name: 'Custom <Source>', url: 'https://example.com/', lookupurl: '' }];
         app.favorites.ip = ['VT'];
         app.presets.ip = { 1: ['VT', 'AIPDB'], 2: ['VT'], 3: ['CENS', 'VT'], 4: ['ARIN'], 5: ['ARIN'], 6: ['CENS', 'AVOTX', 'VT'] };

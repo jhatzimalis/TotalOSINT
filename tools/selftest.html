@@ -27,6 +27,17 @@ const get = expr => JSON.parse(w.eval(`JSON.stringify(${expr})`) ?? 'null');
 const $ = id => w.document.getElementById(id);
 const toasts = () => [...w.document.querySelectorAll('.toast')].map(t => t.innerText.trim().replace(/\s+/g, ' '));
 
+// The app's CSP blocks eval, so code runs as an inline script. code is one expression, or statements that start with one.
+function runInApp(win, code) {
+    win.ran = false;
+    const s = win.document.createElement('script');
+    s.textContent = `window.result = ${code.trim().replace(/;$/, '')};\nwindow.ran = true;`;
+    win.document.head.appendChild(s);
+    s.remove();
+    if (!win.ran) throw new Error('failed in the app: ' + code);
+    return win.result;
+}
+
 // Loads the app fresh, with only the given localStorage values. Strings are stored as they are.
 function load(store = {}) {
     KEYS.forEach(k => localStorage.removeItem(k));
@@ -40,7 +51,10 @@ function load(store = {}) {
                 writeText: t => w.clip.fail ? Promise.reject(new Error('denied')) : (w.clip.text = t, Promise.resolve())
             } });
             w.opened = [];
-            w.open = u => { w.opened.push(u); return null; };
+            w.open = (u, target, features) => { w.opened.push(u); w.openFeatures.push(features); return null; };
+            w.openFeatures = [];
+            w.nativeEval = w.eval;
+            w.eval = code => runInApp(w, code);
             resolve();
         };
         frame.src = '../index.html?' + Math.random();
@@ -65,6 +79,45 @@ test('investigation opens one lookup per entity and source', () => {
     w.executeInvestigation();
     eq(w.opened.sort(), ['https://www.abuseipdb.com/check/8.8.8.8', 'https://www.virustotal.com/gui/ip-address/8.8.8.8']);
 });
+test('CSP is set, and blocks eval', () => {
+    const csp = w.document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '';
+    ok(csp.startsWith("default-src 'none'"), 'CSP: ' + csp);
+    let blocked = false;
+    try { w.nativeEval('1'); } catch(e) { blocked = true; }
+    ok(blocked, 'eval ran');
+});
+test('lookups and bookmarks open without an opener', () => {
+    setInput('8.8.8.8'); w.eval("app.selected.ip = ['VT']"); w.setFocus('ip'); w.executeInvestigation();
+    w.eval("app.selected.bookmarks = ['BING']"); w.setFocus('bookmarks'); w.executeInvestigation();
+    eq(w.openFeatures, ['noopener,noreferrer', 'noopener,noreferrer']);
+});
+test('fields with case data are not spell-checked or restored', () => {
+    setInput('8.8.8.8');
+    ['raw-input', 'report-output', 'backup-area', 'ent-IPv4-0-note'].forEach(id => eq([$(id).spellcheck, $(id).getAttribute('autocomplete')], [false, 'off'], id));
+});
+test('lookups ask before sending local values or URLs with a query', () => {
+    const asks = (input, cat, source) => {
+        w.closeDialog('warning-modal'); w.opened.length = 0;
+        setInput(input); w.setFocus(cat); w.eval(`app.selected.${cat} = ['${source}']`); w.executeInvestigation();
+        return $('warning-modal').classList.contains('open');
+    };
+    eq([asks('10.0.0.5', 'ip', 'VT'), w.opened.length], [true, 0], 'local IP');
+    $('warning-modal-confirm').click(); eq(w.opened.length, 1, 'confirmed');
+    eq(asks('https://a.com/r?token=abc', 'domain', 'GTREP'), true, 'query');
+    eq(asks('https://a.com/r?token=abc', 'domain', 'USIO'), false, 'host only');
+    eq(asks('8.8.8.8', 'ip', 'VT'), false, 'public IP');
+});
+test('a source with extra slashes before the IOC still counts as opening it', () => {
+    eq(['https:///{ioc_raw}', 'https:\\\\{ioc_raw}/x', 'https://t.com/{ioc_raw}'].map(lookupurl => w.opensIoc({ lookupurl })), [true, true, false]);
+});
+test('report notes are defanged', () => {
+    setInput('8.8.8.8');
+    w.updateVerdictNote('8.8.8.8', 'Saw ![x](http://evil.com/a) and 1[.]2.3.4. Done.');
+    w.openReportModal(); w.setRepFormat('full');
+    const text = $('report-output').value;
+    ok(text.includes('Note: Saw ![x](hxxp[://]evil[.]com/a) and 1[.]2[.]3[.]4. Done.'), text);
+});
+
 test('raw input never reaches localStorage', async () => {
     setInput('zzmarker 8.8.4.4 zzmarker.example.com');
     w.toggleSort(); w.toggleFav('VT'); w.togglePreset('VT', 1); w.toggleSelectAll();

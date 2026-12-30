@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <!-- The browser enforces "no network calls": nothing can be fetched or loaded. It does not block opening links. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TotalOSINT</title>
     
@@ -434,7 +437,7 @@
         </div>
         <div class="input-container">
             <div class="input-backdrop" id="input-backdrop" aria-hidden="true"></div>
-            <textarea class="input-textarea" id="raw-input" placeholder="Paste logs, notes, or text here..." aria-keyshortcuts="/"></textarea>
+            <textarea class="input-textarea" id="raw-input" placeholder="Paste logs, notes, or text here..." aria-keyshortcuts="/" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false"></textarea>
         </div>
     </div>
 
@@ -518,9 +521,9 @@
                 <div id="src-form-title" style="font-size:0.8rem; font-weight:700; text-transform:uppercase; color:var(--text-muted);">Edit / Add Source</div>
                 <button class="icon-btn hidden" id="src-delete-btn" title="Delete source" aria-label="Delete source" style="color:var(--danger);" onclick="deleteSource()">🗑️</button>
             </div>
-            <div class="form-row"><label for="src-name">Name</label><input class="form-input" id="src-name" placeholder="Internal Splunk" autocomplete="off"></div>
-            <div class="form-row"><label for="src-url">Home URL</label><input class="form-input" id="src-url" placeholder="https://..." autocomplete="off"></div>
-            <div class="form-row"><label for="src-lookup">Lookup URL</label><input class="form-input" id="src-lookup" placeholder="Optional: https://.../{ioc}" autocomplete="off" title="{ioc} is replaced by the encoded value, {ioc_raw} by the value as it is. Without either, the value is added at the end." oninput="updateLookupPreview()"></div>
+            <div class="form-row"><label for="src-name">Name</label><input class="form-input" id="src-name" spellcheck="false" placeholder="Internal Splunk" autocomplete="off"></div>
+            <div class="form-row"><label for="src-url">Home URL</label><input class="form-input" id="src-url" spellcheck="false" placeholder="https://..." autocomplete="off"></div>
+            <div class="form-row"><label for="src-lookup">Lookup URL</label><input class="form-input" id="src-lookup" spellcheck="false" placeholder="Optional: https://.../{ioc}" autocomplete="off" title="{ioc} is replaced by the encoded value, {ioc_raw} by the value as it is. Without either, the value is added at the end." oninput="updateLookupPreview()"></div>
             <div class="src-preview" id="src-preview"></div>
             <input type="hidden" id="src-edit-id">
             <div style="display:flex; gap:10px; margin-top:5px;">
@@ -653,7 +656,7 @@
                 </div>
             </div>
 
-            <textarea id="report-output" class="form-input" style="flex:1; resize:none; font-family:'Consolas', monospace; min-height:300px;" aria-label="Report text" spellcheck="false" oninput="editReport(this.value)"></textarea>
+            <textarea id="report-output" class="form-input" style="flex:1; resize:none; font-family:'Consolas', monospace; min-height:300px;" aria-label="Report text" spellcheck="false" autocomplete="off" data-gramm="false" oninput="editReport(this.value)"></textarea>
         </div>
         <div style="padding:10px 15px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px;">
             <span class="text-muted hidden" id="rep-edited" role="status" style="font-size:0.8rem; flex:1 1 180px;">Edited. Regenerate to use the current data and options.</span>
@@ -732,7 +735,7 @@
             <div>
                 <label for="backup-area" style="font-weight:600; display:block; margin-bottom:5px; cursor:default;">Data Backup / Restore</label>
                 <p class="text-muted" style="font-size:0.8rem; margin:0 0 10px 0;">Export your Custom Sources, Favorites, Presets, and Settings to JSON text.</p>
-                <textarea id="backup-area" class="backup-textarea" placeholder="Paste JSON here to restore..."></textarea>
+                <textarea id="backup-area" class="backup-textarea" spellcheck="false" autocomplete="off" placeholder="Paste JSON here to restore..."></textarea>
             </div>
         </div>
         <div style="padding:10px 15px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; gap:10px; background: rgba(0,0,0,0.02); align-items: center;">
@@ -1538,7 +1541,8 @@ function buildSourceUrl(src, itemVal, itemSub, cat, doDefang) {
 function opensIoc(src) {
     if(src.isDirect) return true;
     if(!src.lookupurl) return false;
-    const host = fillTemplate(src.lookupurl, '{ioc}', '{ioc_raw}').split(/[\/?#]/)[2] || '';
+    // Browsers ignore extra slashes and read a backslash as a slash, as in https:///host.
+    const host = fillTemplate(src.lookupurl, '{ioc}', '{ioc_raw}').match(/^https?:[\/\\]*([^\/\\?#]*)/i)?.[1] || '';
     return host.includes('{ioc_raw}') || /\{ioc\}(:\d*)?$/.test(host);
 }
 
@@ -1669,7 +1673,7 @@ function buildStack() {
                             <option value="Malicious">⛔ Malicious</option>
                         </select>
                         <label class="sr-only" for="${rowId}-note">Notes for ${name}</label>
-                        <input class="form-input" id="${rowId}-note" data-key="note:${key}" style="flex:1; min-width:150px; cursor:text;" placeholder="Notes..." value="${escapeHTML(v.note)}">
+                        <input class="form-input" id="${rowId}-note" data-key="note:${key}" style="flex:1; min-width:150px; cursor:text;" placeholder="Notes..." spellcheck="false" autocomplete="off" data-gramm="false" value="${escapeHTML(v.note)}">
                         <button class="icon-btn" title="Copy" aria-label="Copy ${name}">📋</button>
                     </div>
                 `;
@@ -2090,6 +2094,14 @@ function showWarningModal(htmlContent, confirmCallback) {
     };
 }
 
+// Without noopener, the opened site could send this tab to a fake copy of the app.
+function openExternal(url) { window.open(url, '_blank', 'noopener,noreferrer'); }
+
+// A URL whose query, fragment or user part may hold a token or password.
+function mayHoldSecret(val) {
+    try { const u = new URL(val); return !!(u.username || u.password || u.search || u.hash.includes('=')); } catch(e) { return false; }
+}
+
 function executeInvestigation() {
     const cat = app.focusedType;
     const selIds = app.selected[cat] ||[];
@@ -2097,7 +2109,7 @@ function executeInvestigation() {
     if(cat === 'bookmarks') {
         if(selIds.length === 0) return showToast('Select bookmarks first.', 'error');
         const tools = app.sources.bookmarks.filter(s => selIds.includes(s.id));
-        tools.forEach(t => window.open(t.url, '_blank'));
+        tools.forEach(t => openExternal(t.url));
         return;
     }
 
@@ -2107,6 +2119,7 @@ function executeInvestigation() {
     const uniqueUrls = new Set();
     const skipped = {}; // entity type -> IDs of the sources that don't apply to it
     let hasDirect = false;
+    const sentLocal = new Set(), sentSecret = new Set();
     
     if (items.length > 0) {
         const groupedItems = {};
@@ -2121,6 +2134,10 @@ function executeInvestigation() {
                     const url = buildSourceUrl(src, obj.val, obj.sub, cat, false);
                     if(!url) { (skipped[sub] ??= new Set()).add(src.id); return; }
                     if(opensIoc(src)) hasDirect = true;
+                    if(src.lookupurl && !src.isDirect) {
+                        if(obj.local) sentLocal.add(obj.val);
+                        if(obj.sub === 'URL' && src.transform !== 'host' && mayHoldSecret(obj.val)) sentSecret.add(obj.val);
+                    }
                     uniqueUrls.add(url);
                 });
             });
@@ -2137,15 +2154,17 @@ function executeInvestigation() {
     
     let warnings =[];
     if(hasDirect) warnings.push("You selected <b>Open Raw IOC (DANGER)</b> or a source whose address is the IOC itself. This will directly open raw IPs/Domains in your browser, which is potentially dangerous and could expose you to malicious content.");
+    if(sentLocal.size) warnings.push(`Local or private values to be sent to the selected sites: <b>${sentLocal.size}</b>. This can reveal your internal network. The Local switch hides them.`);
+    if(sentSecret.size) warnings.push(`URLs with a query or login part to be sent in full: <b>${sentSecret.size}</b>. They may hold tokens, passwords, or email addresses.`);
     if(urls.length > 20) warnings.push(`You are about to open <b>${urls.length} tabs</b> at once. Your browser may block them or slow down significantly.`);
 
     if(warnings.length > 0) {
         showWarningModal(warnings.map(w => `<p style="margin-bottom:10px;">${w}</p>`).join(''), () => {
-            urls.forEach(u => window.open(u, '_blank'));
+            urls.forEach(openExternal);
         });
         return;
     }
-    urls.forEach(u => window.open(u, '_blank'));
+    urls.forEach(openExternal);
 }
 
 // === JS: Reporting ===
@@ -2329,6 +2348,17 @@ function toggleSepCount() {
     generateReport();
 }
 
+// Defangs only the indicators inside free text, so sentences keep their full stops.
+function defangText(text) {
+    let out = '', pos = 0;
+    tokenize(text).forEach(t => {
+        if(t.start < pos) return; // inside the previous one
+        out += text.slice(pos, t.start) + defang(cleanInput(text.slice(t.start, t.end)));
+        pos = t.end;
+    });
+    return out + text.slice(pos);
+}
+
 // All values of all types on one line, ready to paste into a search. Returns '' if there are no entities.
 function buildQueryLine(cats, listStyle, q, defangRep) {
     const joiner = { 'query-or': ' or ', 'query-and': ' and ', 'query-comma': ', ' }[listStyle];
@@ -2433,7 +2463,7 @@ function generateReport() {
                 entry += `${obj.sub}: ${q}${val}${q}`;
                 if(showVerdict) {
                     entry += `\nVerdict: ${v.status}`;
-                    if(v.note) entry += `\nNote: ${v.note}`;
+                    if(v.note) entry += `\nNote: ${defangRep ? defangText(v.note) : v.note}`;
                 }
                 
                 if(showRefs) {
