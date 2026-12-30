@@ -6,7 +6,7 @@ TotalOSINT is a client-side OSINT workbench designed for SOC analysts, threat hu
 
 Built with OpSec in mind: **Zero data persistence. No backend APIs. Single-file deployment.**
 
-[![Live Demo](https://img.shields.io/badge/demo-Live%20on%20GitHub%20Pages-brightgreen?style=for-the-badge&logo=github)](https://jhatzimalis.github.io/totalosint/)
+[![Live Demo](https://img.shields.io/badge/demo-Live%20on%20GitHub%20Pages-brightgreen?style=for-the-badge&logo=github)](https://jhatzimalis.github.io/TotalOSINT/)
 [![License](https://img.shields.io/badge/license-Elastic--2.0-blue.svg)](LICENSE)
 ![Security](https://img.shields.io/badge/Security-Client%20Side%20Only-green.svg)
 ![Deployment](https://img.shields.io/badge/Deployment-Single%20HTML%20File-orange.svg)
@@ -59,9 +59,7 @@ The **?** button in the header shows these steps in the app.
 ## 📦 Running TotalOSINT
 
 ### Option 1: Live Web App (GitHub Pages)
-Visit the live deployment via GitHub Pages. Link 🠊 [jhatzimalis.github.io/totalosint](https://jhatzimalis.github.io/totalosint/)
-
-The address is all lowercase since version 2.0.0. The old `/TotalOSINT/` address no longer works, so update your bookmarks. Settings saved in your browser carry over.
+Visit the live deployment via GitHub Pages. Link 🠊 [jhatzimalis.github.io/TotalOSINT](https://jhatzimalis.github.io/TotalOSINT/)
 
 ### Option 2: Local / Air-Gapped (Recommended)
 TotalOSINT is a static, zero-dependency web application. It runs entirely offline.

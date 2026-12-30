@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- The site address is back to `/TotalOSINT/` with capital letters. The all-lowercase address from 2.0.0 no longer works.
+
 ### Security
 - Lookup and bookmark tabs can no longer reach or redirect the TotalOSINT tab.
 - A Content Security Policy makes the browser block all requests from the page.

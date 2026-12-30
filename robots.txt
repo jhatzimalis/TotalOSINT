@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://jhatzimalis.github.io/totalosint/sitemap.xml
+Sitemap: https://jhatzimalis.github.io/TotalOSINT/sitemap.xml
