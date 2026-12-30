@@ -1,0 +1,41 @@
+/* === CSS: Small Screens === */
+@media (max-width: 900px) {
+    main { flex-direction: column; }
+    .pane-left { width: 100% !important; max-width: 100%; min-height: 80px; border-right: none; border-bottom: 1px solid var(--border); transition: height 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+    .pane-center { flex: 1; height: auto; min-height: 0; overflow: hidden; z-index: 5; }
+    .stack-list { overflow-y: auto; height: 100%; }
+    .pane-right { width: 100% !important; border-left: none; border-top: 1px solid var(--border); overflow: hidden; z-index: 10; flex-shrink: 0; transition: height 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+    
+    .pane-left.size-1 { height: 100px; }
+    .pane-left.size-2 { height: 160px; }
+    .pane-left.size-3 { height: 250px; }
+    .pane-right.size-1 { height: 150px; }
+    .pane-right.size-2 { height: 220px; }
+    .pane-right.size-3 { height: 300px; }
+    .sources-grid.cols-1, .sources-grid.cols-2, .sources-grid.cols-3 { grid-template-columns: repeat(2, 1fr); }
+    /* The open source form takes the place of the list. Otherwise its top is cut off. */
+    .pane-right:has(> .add-src-panel[style*="flex"]) { height: auto; }
+    .pane-right:has(> .add-src-panel[style*="flex"]) > :is(.sel-bar, .sources-grid) { display: none; }
+    .toolbar { gap: 10px; padding: 0 10px 1px 10px; flex-direction: row; align-items: center; justify-content: center; }
+}
+@media (max-width: 600px) {
+    .sel-summary { display: flex; }
+    .sel-chips { display: none; }
+    /* The open list takes the place of the grid, because the pane is too short for both. */
+    .sel-bar.open { flex: 1; display: flex; flex-direction: column; border-bottom: none; }
+    .sel-bar.open .sel-summary { flex-shrink: 0; }
+    .sel-bar.open .sel-chips { display: flex; flex: 1; align-content: flex-start; gap: 6px; max-height: none; min-height: 0; padding-bottom: 10px; }
+    .sel-bar.open .sel-count { display: none; }
+    .sel-bar.open .sel-chip { height: 28px; border-radius: 14px; padding: 0 10px; font-size: 0.75rem; }
+    .sel-bar.open + .sources-grid { display: none; }
+}
+
+/* iOS only: it zooms the page in when a field with smaller text gets focus. */
+@supports (-webkit-touch-callout: none) {
+    textarea, select, input, .input-backdrop { font-size: 16px !important; }
+}
+
+/* === CSS: Reduced Motion === */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+}

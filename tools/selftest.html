@@ -481,11 +481,12 @@ test('report covers Email and CVE, and leaves out references that do not apply',
 
 // --- Presets: defaults, migration and buttons ---
 // fetch() cannot read file: URLs, XMLHttpRequest can.
-function fixture(name) {
+function readFile(path) {
     const x = new XMLHttpRequest();
-    x.open('GET', 'fixtures/' + name, false); x.overrideMimeType('text/plain; charset=utf-8'); x.send();
+    x.open('GET', path, false); x.overrideMimeType('text/plain; charset=utf-8'); x.send();
     return x.responseText.replace(/\r\n/g, '\n').replace(/\n$/, '');
 }
+const fixture = name => readFile('fixtures/' + name);
 const NONE = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
 test('new users get seeds, and Preset 1 is selected', async () => {
     const seeds = { ip: ['AIPDB', 'VT'], domain: ['VT', 'USIO'], hash: ['VT', 'MLBZ'], email: [], cve: [], bookmarks: [] };
@@ -760,7 +761,7 @@ test('hints: empty Workbench and Sources', async () => {
 });
 test('zoom is allowed and reduced motion is respected', () => {
     eq(w.document.querySelector('meta[name="viewport"]').content, 'width=device-width, initial-scale=1.0');
-    const rules = [...w.document.styleSheets[0].cssRules].filter(r => r.media?.mediaText.includes('prefers-reduced-motion'));
+    const rules = [...w.document.styleSheets].flatMap(sheet => [...sheet.cssRules]).filter(r => r.media?.mediaText.includes('prefers-reduced-motion'));
     ok(rules.length === 1 && /transition:\s*none\s*!important/.test(rules[0].cssText), 'no reduced motion rule');
 });
 
@@ -851,7 +852,8 @@ test('accent: applied, saved, restored from a backup, and no fixed blue', async 
     await load({ settings: JSON.parse(localStorage.getItem('totalosint_settings')) }); stopTransitions(); eq([w.document.body.dataset.accent, color()], ['teal', teal]);
     $('accent-rose').click(); $('backup-area').value = text; w.restoreBackup(); eq([w.document.body.dataset.accent, get('app.settings.accent')], ['teal', 'teal']);
     await load({ settings: { ...SEEN, accent: 'x' } }); eq(get('app.settings.accent'), 'blue');
-    const css = w.document.querySelector('style').textContent; ok(!/59, 130, 246|37, 99, 235|#020617|#1e293b|#162032|#0f172a/i.test(css), 'old color left');
+    const css = [...w.document.querySelectorAll('link[rel="stylesheet"]')].map(l => readFile(l.getAttribute('href').replace('./', '../'))).join('');
+    ok(css.includes('--accent-line'), 'no CSS was read'); ok(!/59, 130, 246|37, 99, 235|#020617|#1e293b|#162032|#0f172a/i.test(css), 'old color left');
 });
 test('focus rings of the sub-toolbar buttons are not covered', () => {
     w.document.querySelectorAll('.pane-header-container').forEach(h => {
@@ -864,6 +866,38 @@ test('small screens: the source form is not cut off', async () => {
     const pane = $('pane-right').getBoundingClientRect(), form = $('add-source-panel').getBoundingClientRect();
     ok($('pane-right').scrollHeight <= pane.height + 1 && form.top >= pane.top && form.bottom <= pane.bottom + 1, `form ${form.top} to ${form.bottom}, pane ${pane.top} to ${pane.bottom}`);
     w.closeSourceForm(); eq($('pane-right').getBoundingClientRect().height, 220);
+});
+
+// --- Files and data ---
+test('files: relative, lowercase paths and classic scripts, so file: and GitHub Pages both work', () => {
+    const paths = [...w.document.querySelectorAll('script[src], link[rel="stylesheet"]')].map(el => el.getAttribute('src') || el.getAttribute('href'));
+    ok(paths.length > 10, 'only ' + paths.length);
+    eq(paths.filter(p => !/^\.\/[a-z0-9\/.-]+$/.test(p)), []);
+    eq(w.document.querySelectorAll('script[type="module"]').length, 0);
+    eq([...w.document.styleSheets].filter(s => s.href && !s.cssRules.length).map(s => s.href), [], 'empty stylesheet:');
+});
+test('data files: the JSON is strict, and restore accepts a data file as it is', () => {
+    const json = text => JSON.parse(text.slice(text.indexOf('{', text.indexOf("totalosintData('")), text.lastIndexOf('}') + 1));
+    const sourcesFile = readFile('../data/sources.js'), defaultsFile = readFile('../data/defaults.js');
+    eq(json(sourcesFile), get('dataFiles.sources')); eq(json(defaultsFile), get('dataFiles.defaults'));
+    w.setFocus('ip'); w.eval('app.presets.ip[1] = []');
+    restore(defaultsFile); eq(toasts(), ['✅ Restored successfully!']); eq(get('app.presets.ip[1]'), ['AIPDB', 'VT']);
+    restore(sourcesFile); ok(toasts()[1].includes('data/sources.js'), 'source list: ' + toasts()[1]);
+});
+test('data files: a generated backup works as defaults.js, and saved settings take priority', () => {
+    restore({ customSources: [SRC], favorites: { ip: ['VT'] }, presets: { ip: { 2: ['CUST1'] } }, settings: { theme: 'light' }, schemaVersion: 3 });
+    w.generateBackup();
+    w.eval(`dataFiles.defaults = ${$('backup-area').value}`);
+    KEYS.forEach(k => localStorage.removeItem(k));
+    w.eval("app.settings.theme = 'dark'; app.customSources = []"); w.loadState();
+    eq(get('[app.settings.theme, app.customSources, app.favorites.ip, app.presets.ip[2]]'), ['light', [SRC], ['VT'], ['CUST1']], 'new browser:');
+    localStorage.setItem('totalosint_favorites', '{}'); w.loadState(); eq(get('app.favorites.ip'), [], 'saved:');
+});
+test('data files: invalid and repeated sources are skipped, and backup records are accepted', () => {
+    const res = get(`buildCatalog({ sources: [{ id: 'A', type: 'ip', name: 'a', url: 'https://a.com/' }, { id: 'A', type: 'ip', name: 'again', url: 'https://a.com/' },
+        { id: 'B', type: 'ip', name: 'b', url: 'javascript:1' }, { id: 'C', type: 'nope', name: 'c', url: 'https://c.com/' }, null], customSources: [${JSON.stringify(SRC)}] })`);
+    eq([res.skipped, res.catalog.ip.map(s => s.id), res.catalog.ip[1].types], [4, ['A', 'CUST1'], ['IPv4', 'IPv6']]);
+    eq(get('skippedSources'), 0, 'shipped file:');
 });
 
 // --- Runner ---

@@ -1,23 +1,22 @@
-# Checks the home page and a sample lookup of every built-in source in index.html. See README.md.
+# Checks the home page and a sample lookup of every built-in source in data/sources.js. See README.md.
 # Windows PowerShell 5.1 or newer. Uses harmless sample values only.
 param([int]$Parallel = 12, [int]$TimeoutSec = 15)
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = $Parallel
 
 $samples = @{ ip = '8.8.8.8'; domain = 'example.com'; hash = '44d88612fea8a8f36de82e1278abb02f'; email = 'user@example.com'; cve = 'CVE-2021-44228' }
-$lines = Get-Content (Join-Path $PSScriptRoot '..\index.html') -Encoding UTF8
-$start = ($lines | Select-String -SimpleMatch 'const sources = {' | Select-Object -First 1).LineNumber
-$links = @(); $cat = ''
-foreach ($line in $lines[$start..($lines.Count - 1)]) {
-    if ($line -match '^\};') { break }
-    if ($line -match '^\s{4}(\w+):\s*\[') { $cat = $Matches[1] }
-    if ($line -notmatch "name: '([^']+)'") { continue }
-    $name = $Matches[1]
-    if ($line -match "\burl: '(http[^']+)'") { $links += [pscustomobject]@{ Category = $cat; Name = $name; Kind = 'home'; Url = $Matches[1] } }
-    if ($line -match "\blookupurl: '(http[^']+)'") {
-        $url = $Matches[1]; $raw = $samples[$cat]; $enc = [uri]::EscapeDataString($raw)
+# The data file is JSON inside one function call.
+$text = Get-Content (Join-Path $PSScriptRoot '..\data\sources.js') -Raw -Encoding UTF8
+$start = $text.IndexOf('{', $text.IndexOf("totalosintData('"))
+$data = $text.Substring($start, $text.LastIndexOf('}') - $start + 1) | ConvertFrom-Json
+$links = @()
+foreach ($s in $data.sources) {
+    $cat = $s.type
+    if ($s.url -like 'http*') { $links += [pscustomobject]@{ Category = $cat; Name = $s.name; Kind = 'home'; Url = $s.url } }
+    if ($s.lookupurl -like 'http*') {
+        $url = $s.lookupurl; $raw = $samples[$cat]; $enc = [uri]::EscapeDataString($raw)
         if ($url -match '\{ioc(_raw)?\}') { $url = $url.Replace('{ioc}', $enc).Replace('{ioc_raw}', $raw) } else { $url += $enc }
-        $links += [pscustomobject]@{ Category = $cat; Name = $name; Kind = 'lookup'; Url = $url }
+        $links += [pscustomobject]@{ Category = $cat; Name = $s.name; Kind = 'lookup'; Url = $url }
     }
 }
 

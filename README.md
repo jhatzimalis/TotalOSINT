@@ -4,12 +4,12 @@
 
 TotalOSINT is a client-side OSINT workbench designed for SOC analysts, threat hunters, and DFIR teams. Instantly extract indicators of compromise (IOCs) from raw logs and launch bulk investigations across dozens of threat intelligence sources. 
 
-Built with OpSec in mind: **Zero data persistence. No backend APIs. Single-file deployment.**
+Built with OpSec in mind: **Zero data persistence. No backend APIs. No build step.**
 
 [![Live Demo](https://img.shields.io/badge/demo-Live%20on%20GitHub%20Pages-brightgreen?style=for-the-badge&logo=github)](https://jhatzimalis.github.io/TotalOSINT/)
 [![License](https://img.shields.io/badge/license-Elastic--2.0-blue.svg)](LICENSE)
 ![Security](https://img.shields.io/badge/Security-Client%20Side%20Only-green.svg)
-![Deployment](https://img.shields.io/badge/Deployment-Single%20HTML%20File-orange.svg)
+![Deployment](https://img.shields.io/badge/Deployment-Static%20Files-orange.svg)
 
 ## ✨ Features
 
@@ -63,8 +63,29 @@ Visit the live deployment via GitHub Pages. Link 🠊 [jhatzimalis.github.io/Tot
 
 ### Option 2: Local / Air-Gapped (Recommended)
 TotalOSINT is a static, zero-dependency web application. It runs entirely offline.
-1. Download the latest `index.html` file.
-2. Open `index.html` in any modern web browser (Chrome, Firefox, Edge, Safari).
+1. Download the repository (**Code > Download ZIP**, or the source ZIP of a release).
+2. **Extract the ZIP first.** Opening `index.html` from inside the ZIP viewer leaves out the other files, so the app does not work.
+3. Open `index.html` in any modern web browser (Chrome, Firefox, Edge, Safari).
+
+Keep the folders together: `index.html` needs `css/`, `js/`, and `data/` next to it.
+
+## 🗂️ Project Structure
+
+```
+index.html            Page layout. Loads everything below.
+css/                  base, layout, dialogs, responsive
+js/                   One file per area: extraction, lookups, sources, reports, storage, UI
+data/sources.js       Built-in sources and bookmarks
+data/defaults.js      What a new browser starts with
+tools/                Development checks (see tools/README.md)
+```
+
+If you change or add files:
+
+* Use relative paths (`./js/main.js`), never a leading slash. GitHub Pages serves the app from a subfolder.
+* Keep file and folder names lowercase. GitHub Pages is case-sensitive, and Windows and macOS usually are not.
+* Use plain `<script>` tags, not `type="module"`, and no `fetch()` of local files. Both fail when the page is opened from disk.
+* Script order in `index.html` matters. A new file goes after the files it uses at load time, and `js/main.js` stays last.
 
 ## 🛠️ Configuration & Customization
 
@@ -96,8 +117,36 @@ While in **Edit Mode (✏️)**, you can configure your toolset for each entity 
 
 Preset 1 is your default selection. In a new browser it starts with a few common sources for IPs, domains, and hashes.
 
-### 3. Hardcoding Sources (For Self-Hosted Deployments)
-If you are deploying TotalOSINT for a team and want to permanently embed default internal tools, simply open `index.html` in a text editor, locate the `const sources = { ... }` block, and add your endpoints directly to the JavaScript object. `lookupurl` accepts the same placeholders as above.
+### 3. Data Files and Backups
+The files in `data/` use the same format as **Generate Backup**: JSON, wrapped in one line of JavaScript so that it also loads from disk.
+
+```js
+totalosintData('defaults', {
+  "schemaVersion": 3,
+  "presets": { "ip": { "1": ["AIPDB", "VT"] } }
+});
+```
+
+Keep the text between the parentheses strict JSON: double quotes, no comments, no trailing commas. After an edit, reload the page. If a file has a typo or a bad entry, the app says so.
+
+| You want to | Do this |
+|---|---|
+| Add a tool for everyone who uses this copy | Add a record to `sources` in `data/sources.js` |
+| Move your own custom sources into this copy | Copy `customSources` from your backup into `data/sources.js`, next to `sources` |
+| Give new users your presets, favorites, and settings | Replace everything between `{` and `}` in `data/defaults.js` with your backup |
+| Load a data file without editing anything | Paste all of `data/defaults.js`, or a copy of it, into the backup box and choose **Restore from Text** |
+
+A record in `data/sources.js` looks like a custom source in a backup:
+
+```json
+{"id": "INTEL", "type": "domain", "name": "Intel DB", "url": "https://intel-db.local/", "lookupurl": "https://intel-db.local/search?q={ioc}"}
+```
+
+`id` is up to 40 letters, digits, `_`, or `-`, and unique within its `type`: `ip`, `domain`, `hash`, `email`, `cve`, or `bookmarks`. `lookupurl` accepts the placeholders above. Two optional fields: `"types": ["Domain"]` limits a source to some entity types, and `"transform": "host"` sends only the hostname of a URL.
+
+`data/defaults.js` applies only to what a browser has not saved yet. To apply a change to your own browser, use **Reset Site** (generate a backup first).
+
+A data file is JavaScript, so it can run code. Only replace one with a file you trust. To use a file someone sent you, paste it into **Restore from Text**, which reads it as data only.
 
 ## 🔒 Security & Privacy
 

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Changed
+- The app is now several files (`css/`, `js/`, `data/`) instead of one `index.html`. Download the ZIP and extract it to run it from disk.
+- Built-in sources are in `data/sources.js`, and first-run presets are in `data/defaults.js`, both in the backup format.
+- Restore from Text also accepts the content of `data/defaults.js`.
 - The site address is back to `/TotalOSINT/` with capital letters. The all-lowercase address from 2.0.0 no longer works.
 
 ### Security

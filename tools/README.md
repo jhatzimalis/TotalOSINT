@@ -1,6 +1,6 @@
 # TotalOSINT dev tools
 
-Dev-only checks for `index.html`. No Node, no installs: headless Edge only. Chromium only; check Firefox and Safari by hand.
+Dev-only checks for the app. No Node, no installs: headless Edge only. Chromium only; check Firefox and Safari by hand.
 
 Both pages run from disk only, because they change the app's localStorage. Every run gets a fresh profile in the temp folder. Run the commands in Git Bash, from the repo folder. Start with these variables:
 
