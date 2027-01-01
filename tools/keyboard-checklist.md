@@ -37,11 +37,13 @@ Use a private window, or Settings > Reset Site.
 - [ ] Edit and Add move focus to Name. Save and Cancel move it back. (Auto: Cancel. Hand: Save)
 
 ## Dialogs
-Check Report, Settings, Clear All, and Reset Site.
+Check Report, Send, Settings, Clear All, and Reset Site.
 
 - [ ] Focus moves in, Tab stays in, Esc closes, and focus returns to the button you used. (Auto)
 - [ ] Esc on the Reset Site warning leaves Settings open. (Auto)
 - [ ] Esc on an open drop-down list closes only the list. (Hand)
+- [ ] Values from another app open with focus on Ignore. (Auto: focus is inside. Hand: after a real Send)
+- [ ] "Use real values in this report" moves focus to the Defang option. (Auto)
 
 ## Shortcuts
 - [ ] `/` goes to Raw Data, and types a slash in text fields. (Auto)

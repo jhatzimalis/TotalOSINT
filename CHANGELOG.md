@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 - 2027-01-01
+
+### Added
+- **Send** hands the enabled entities, with verdicts and notes, to TotalHunt or TotalTriage in a new tab. If that app does not answer, you can copy them instead.
+- Values from TotalHunt and TotalTriage are shown first and added only when you choose **Use**. A handoff copied as text can be pasted into Raw Data.
+- A note next to a defanged query line says that it will not match in a SIEM, with a button to use real values in that report.
+- Links to TotalHunt and TotalTriage in the guide, and their addresses in Settings.
+- Reset Site can also reset the shared settings.
 
 ### Changed
+- Theme, accent color, and Defang are shared with TotalHunt and TotalTriage on the same site. Your current choices are kept.
+- The Defang switches in the Workbench and in Settings are one setting with one name. The Defang option of a report applies to that report only, says when it differs, and is no longer saved.
+- Backups name the app and keep the shared settings under `suite`. Older backups still restore. A backup from another app is refused.
 - The app is now several files (`css/`, `js/`, `data/`) instead of one `index.html`. Download the ZIP and extract it to run it from disk.
 - Built-in sources are in `data/sources.js`, and first-run presets are in `data/defaults.js`, both in the backup format.
 - Restore from Text also accepts the content of `data/defaults.js`.
@@ -14,6 +24,8 @@
 - Spell-check services and form restore are turned off on fields that hold case data.
 - Lookups ask first before sending local values, or URLs that may hold a token.
 - Indicators inside report notes are defanged.
+- Values, verdicts, and notes from another app are checked before they are shown or used.
+- Hidden and text-direction characters in an entity are shown as codes in the Workbench.
 - A custom lookup URL with extra slashes before the IOC now shows the Raw IOC warning.
 
 ## 2.0.0 - 2026-12-28

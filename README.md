@@ -18,6 +18,7 @@ Built with OpSec in mind: **Zero data persistence. No backend APIs. No build ste
 * **🚀 Bulk Investigation:** Select multiple sources (or apply a preset) and open them simultaneously in new tabs. Sources that don't support an entity's type are skipped.
 * **🎯 Source Presets & Favorites:** Star your favorite tools (💙) and map sources to six presets (🟣 🔵 🟢 🟡 🟠 🔴) for tiered investigation workflows.
 * **📝 Advanced Reporting:** Triage entities, add notes, and generate configurable, defanged text reports. You can edit the text before copying it, or put every entity on one line for a SIEM search.
+* **🔗 Works with its siblings:** Send entities, verdicts, and notes to [TotalHunt](https://jhatzimalis.github.io/TotalHunt/) (log queries) or [TotalTriage](https://jhatzimalis.github.io/TotalTriage/) (guided investigation), and receive them back. Each app also works alone.
 * **💾 Portability:** Export your Custom Sources, Settings, Favorites, and Presets to JSON text for easy backup or sharing across air-gapped workstations.
 * **⌨️ Keyboard & Screen Readers:** Every control works from the keyboard and has a name for screen readers.
 * **🌙 UI Customization:** Includes native Dark/Light modes, six accent colors, and customizable layout pane sizing.
@@ -47,6 +48,16 @@ The **?** button in the header shows these steps in the app.
 
 **Open Raw IOC (DANGER)** opens the IP, domain, or URL itself in your browser. It always asks first, and no preset or Select All includes it.
 
+### Sending to TotalHunt and TotalTriage
+
+**Send (📤)** opens the other app in a new tab and hands over the enabled entities of one type or all types, with verdicts and notes. They are always sent as real values, also with Defang on. Nothing is used there until you choose **Use**.
+
+Values sent to TotalOSINT are shown first as well. **Use** adds them to Raw Data, and keeps the verdicts and notes you already have. If the other app does not answer within 10 seconds, choose **Copy instead** and paste into it. Entities are never put into a web address.
+
+### Query Lines and Defang
+
+A report in **Simple** format can put all entities on one line for a SIEM search. With Defang on, that line matches nothing, because the log holds `1.1.1.1` and not `1[.]1[.]1[.]1`. The report says so, and **Use real values in this report** turns Defang off for that report only.
+
 ### Keyboard Shortcuts
 
 | Keys | Action |
@@ -69,12 +80,14 @@ TotalOSINT is a static, zero-dependency web application. It runs entirely offlin
 
 Keep the folders together: `index.html` needs `css/`, `js/`, and `data/` next to it.
 
+To open one app from another on disk, put the folders side by side and name them `TotalOSINT`, `TotalHunt`, and `TotalTriage`. GitHub's ZIPs add a suffix such as `-main`, so rename them or set the address in Settings. Copy and paste always works.
+
 ## 🗂️ Project Structure
 
 ```
 index.html            Page layout. Loads everything below.
 css/                  base, layout, dialogs, responsive
-js/                   One file per area: extraction, lookups, sources, reports, storage, UI
+js/                   One file per area: extraction, lookups, sources, reports, handoff, storage, UI
 data/sources.js       Built-in sources and bookmarks
 data/defaults.js      What a new browser starts with
 tools/                Development checks (see tools/README.md)
@@ -93,10 +106,13 @@ TotalOSINT is designed to adapt to your specific workflow. Click the **Settings 
 
 * **Theme:** Dark or light.
 * **Accent Color:** Blue (default), teal, violet, amber, rose, or green.
-* **Defang:** On by default. Also available as a switch in the Workbench.
+* **Defang:** On by default. The switch in the Workbench is the same setting. A report can differ for itself.
 * **Domains found in URLs and emails:** *Fold* lists each domain once with a tag (default), *Separate* lists only domains that are in the text on their own, and *Hide* leaves out domains a URL or email already covers.
+* **Other Total apps:** Where TotalHunt and TotalTriage are, if not in folders of those names next to this one. Online, only an address on the same site is opened. From disk, only a local file.
 * **Data Backup / Restore:** Copy your settings, custom sources, favorites, and presets as JSON, or paste a backup to restore it.
-* **Reset Site:** Deletes everything TotalOSINT has saved in this browser.
+* **Reset Site:** Deletes everything TotalOSINT has saved in this browser. The shared settings stay unless you tick **Also reset Suite settings**.
+
+Theme, accent color, and Defang are shared: on the same site, a change in one Total app applies to all of them.
 
 ### 1. Adding Custom Sources
 Pick an entity type in the Workbench, click **Edit Sources (✏️)** in the Sources pane, then **Add Custom Source**.
@@ -143,6 +159,8 @@ A record in `data/sources.js` looks like a custom source in a backup:
 ```
 
 `id` is up to 40 letters, digits, `_`, or `-`, and unique within its `type`: `ip`, `domain`, `hash`, `email`, `cve`, or `bookmarks`. `lookupurl` accepts the placeholders above. Two optional fields: `"types": ["Domain"]` limits a source to some entity types, and `"transform": "host"` sends only the hostname of a URL.
+
+`suite` holds the theme, accent, and defang settings, such as `"suite": { "theme": "light" }`. Restoring it changes them for every Total app. A backup made by another app is refused.
 
 `data/defaults.js` applies only to what a browser has not saved yet. To apply a change to your own browser, use **Reset Site** (generate a backup first).
 

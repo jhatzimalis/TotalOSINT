@@ -14,14 +14,22 @@ const TYPE_LABELS = {
 const ENTITY_CATS = Object.keys(ENTITY_INFO);
 const perCategory = make => Object.fromEntries([...ENTITY_CATS, 'bookmarks'].map(cat => [cat, make(cat)]));
 
+const VERDICTS = new Set(['Untriaged', 'Malicious', 'Suspicious', 'Low-Suspicion', 'Clean', 'Unknown']);
+
+// The other Total apps. setting holds their address, if they are not in a folder of that name next to this one.
+const SIBLINGS = {
+    totalhunt: { name: 'TotalHunt', setting: 'huntUrl' },
+    totaltriage: { name: 'TotalTriage', setting: 'triageUrl' }
+};
+
 const PRESET_COLORS = { 1: 'purple', 2: 'blue', 3: 'green', 4: 'yellow', 5: 'orange', 6: 'red' };
 const PRESET_NUMS = Object.keys(PRESET_COLORS).map(Number);
 
 const app = {
     data: Object.fromEntries(ENTITY_CATS.map(cat => [cat, []])),
     prevCounts: {},
-    verdicts: {},
-    disabled: {}, 
+    verdicts: new Map(), // value -> { status, note }
+    disabled: new Set(), // values
     sources: {},          
     customSources: [],    
     favorites: perCategory(() => []),
@@ -33,6 +41,8 @@ const app = {
     sortDesc: false,
     reportEdits: { ioc: null, bookmarks: null }, // manually edited report text. Kept in memory only.
     reportText: '', // the report as generated, without edits
+    reportDefang: null, // overrides the Defang setting for the report. Kept in memory only, so it cannot stay off by accident.
+    // theme, accent, and defang are shared with the sibling apps and stored apart (SUITE_KEY in storage.js).
     settings: { theme: 'dark', accent: 'blue', defang: true, srcLayoutState: 2, rawLayoutState: 2, overlap: 'fold', showLocal: true, report: {} }
 };
 

@@ -13,12 +13,23 @@ const REPORT_VALUES = {
     separator: ['newline', 'dash', 'eq', 'us', 'comma'],
     sepCount: ['3', '5', '10', '25', '50', '75'],
     listStyle: ['bullet-', 'bullet*', 'newline', 'comma', 'and', 'or', 'query-or', 'query-and', 'query-comma'],
-    defang: [true, false], refs: [true, false], verdict: [true, false], space: [true, false], simpleRefs: [true, false]
+    refs: [true, false], verdict: [true, false], space: [true, false], simpleRefs: [true, false]
 };
 const ACCENTS = ['blue', 'teal', 'violet', 'amber', 'rose', 'green']; // colors are in the CSS
-const SETTINGS_VALUES = { theme: ['dark', 'light'], accent: ACCENTS, defang: [true, false], srcLayoutState: [1, 2, 3], rawLayoutState: [1, 2, 3], overlap: ['separate', 'fold', 'hide'], showLocal: [true, false], guideSeen: [true, false] };
+// Shared by every Total app on this origin.
+const SUITE_VALUES = { theme: ['dark', 'light'], accent: ACCENTS, defang: [true, false] };
+const SETTINGS_VALUES = { srcLayoutState: [1, 2, 3], rawLayoutState: [1, 2, 3], overlap: ['separate', 'fold', 'hide'], showLocal: [true, false], guideSeen: [true, false] };
 
 const isObject = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+// Control, zero-width, and bidirectional characters can make text look like something else.
+const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+// Shows them as visible codes. Line breaks and tabs stay when lines is true.
+const showCodes = (s, lines = false) => s.replace(new RegExp(HIDDEN_CHARS, 'g'),
+    c => lines && (c === '\n' || c === '\t') ? c : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+// Where a sibling app is. Only the shape is checked here: siblingUrl decides each time if it may be opened.
+const isAddress = v => typeof v === 'string' && v !== '' && v.length <= 500 && !HIDDEN_CHARS.test(v);
 
 function isHttpUrl(v) {
     if(typeof v !== 'string' || v.length > LIMITS.url || !/^https?:\/\//i.test(v) || /[\x00-\x1f\x7f]/.test(v)) return false;
@@ -95,5 +106,16 @@ function cleanSettings(v, fail) {
     const res = pickAllowed(old, SETTINGS_VALUES, 'Setting', fail);
     if(isObject(v.report)) res.report = pickAllowed(v.report, REPORT_VALUES, 'Report setting', fail);
     else if(v.report !== undefined) fail('Report settings must be an object');
+    Object.values(SIBLINGS).forEach(({ setting, name }) => {
+        if(v[setting] === undefined) return;
+        if(isAddress(v[setting])) res[setting] = v[setting];
+        else fail(`The ${name} address is not valid`);
+    });
     return res;
+}
+
+function cleanSuite(v, fail) {
+    if(v === undefined || v === null) return {};
+    if(!isObject(v)) { fail('Suite settings must be an object'); return {}; }
+    return pickAllowed(v, SUITE_VALUES, 'Suite setting', fail);
 }

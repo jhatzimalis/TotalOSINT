@@ -29,6 +29,10 @@
     .sel-bar.open .sel-chip { height: 28px; border-radius: 14px; padding: 0 10px; font-size: 0.75rem; }
     .sel-bar.open + .sources-grid { display: none; }
 }
+/* Three buttons and the counts fit without the icons. */
+@media (max-width: 440px) {
+    .toolbar .btn-fancy-icon { display: none; }
+}
 
 /* iOS only: it zooms the page in when a field with smaller text gets focus. */
 @supports (-webkit-touch-callout: none) {

@@ -62,7 +62,7 @@ function buildStack() {
         items.forEach(item => { if(!groups[item.sub]) groups[item.sub] = []; groups[item.sub].push(item); });
 
         Object.keys(groups).sort().forEach(sub => {
-            const isAllDisabled = groups[sub].every(x => app.disabled[x.val]);
+            const isAllDisabled = groups[sub].every(x => app.disabled.has(x.val));
             const newState = isAllDisabled ? false : true; 
 
             const subHeader = document.createElement('div');
@@ -76,7 +76,7 @@ function buildStack() {
             const subToggle = subHeader.querySelector('.toggle-circle');
             subToggle.onclick = (e) => {
                 e.stopPropagation();
-                groups[sub].forEach(x => { app.disabled[x.val] = newState; });
+                groups[sub].forEach(x => { if(newState) app.disabled.add(x.val); else app.disabled.delete(x.val); });
                 renderStack(); updateStats();
             };
 
@@ -84,9 +84,9 @@ function buildStack() {
 
             groups[sub].forEach(({ val, local, via }, i) => {
                 const tags = [...(local ? ['local'] : []), ...via.map(x => `via ${x}`)];
-                const displayVal = app.settings.defang ? defang(val) : val;
-                const v = app.verdicts[val] || { status: 'Untriaged', note: '' };
-                const disabled = app.disabled[val];
+                const displayVal = showCodes(app.settings.defang ? defang(val) : val);
+                const v = app.verdicts.get(val) || { status: 'Untriaged', note: '' };
+                const disabled = app.disabled.has(val);
                 const isExpanded = app.expanded.has(val);
                 const vEmojis = { 'Malicious':'⛔','Suspicious':'⚠️','Low-Suspicion':'🟡','Clean':'✅','Unknown':'❓','Untriaged':'' };
 
@@ -125,7 +125,7 @@ function buildStack() {
                             <option value="Malicious">⛔ Malicious</option>
                         </select>
                         <label class="sr-only" for="${rowId}-note">Notes for ${name}</label>
-                        <input class="form-input" id="${rowId}-note" data-key="note:${key}" style="flex:1; min-width:150px; cursor:text;" placeholder="Notes..." spellcheck="false" autocomplete="off" data-gramm="false" value="${escapeHTML(v.note)}">
+                        <input class="form-input" id="${rowId}-note" data-key="note:${key}" style="flex:1; min-width:150px; cursor:text;" placeholder="Notes..." spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false" value="${escapeHTML(v.note)}">
                         <button class="icon-btn" title="Copy" aria-label="Copy ${name}">📋</button>
                     </div>
                 `;
@@ -292,42 +292,31 @@ function setFocus(cat) {
     updateLookupPreview();
 }
 
+// The verdict of a value, created if it has none.
+function verdictOf(val) {
+    if(!app.verdicts.has(val)) app.verdicts.set(val, { status: 'Untriaged', note: '' });
+    return app.verdicts.get(val);
+}
+
 function updateVerdictStatus(val, status) {
-    if(!app.verdicts[val]) app.verdicts[val] = { status: 'Untriaged', note: '' };
-    app.verdicts[val].status = status;
+    if(!VERDICTS.has(status)) return; // buildStack puts it into markup
+    verdictOf(val).status = status;
     app.expanded.add(val);
     renderStack();
 }
 
-function updateVerdictNote(val, note) {
-    if(!app.verdicts[val]) app.verdicts[val] = { status: 'Untriaged', note: '' };
-    app.verdicts[val].note = note;
-}
+function updateVerdictNote(val, note) { verdictOf(val).note = note; }
 
 function toggleDisable(val) {
-    app.disabled[val] = !app.disabled[val];
+    if(!app.disabled.delete(val)) app.disabled.add(val);
     renderStack();
     updateStats();
-}
-
-function toggleGlobalDefang(checked) {
-    app.settings.defang = checked;
-    const sd = document.getElementById('set-defang');
-    if(sd) sd.checked = checked;
-    const wd = document.getElementById('wb-defang');
-    if(wd) wd.checked = checked;
-    const rd = document.getElementById('rep-defang');
-    if(rd) rd.checked = checked;
-    app.settings.report = { ...app.settings.report, defang: checked };
-    saveState();
-    renderStack();
-    generateReport(); 
 }
 
 function copyInput() { copyText(els.input.value); }
 
 async function copyText(txt, isEntity = false) {
-    if(isEntity && app.disabled[txt]) return showToast('This entity is disabled. Enable it to copy.', 'warning');
+    if(isEntity && app.disabled.has(txt)) return showToast('This entity is disabled. Enable it to copy.', 'warning');
     const copied = await writeClipboard(isEntity && app.settings.defang ? defang(txt) : txt);
     showToast(copied ? 'Copied!' : 'Copy failed', copied ? 'success' : 'error');
 }
@@ -369,7 +358,7 @@ function showToast(msg, type) {
 function updateStats() {
     let totalEnts = 0;
     ENTITY_CATS.forEach(cat => {
-        const active = app.data[cat].filter(x=>!app.disabled[x.val]);
+        const active = app.data[cat].filter(x=>!app.disabled.has(x.val));
         totalEnts += active.length;
     });
     

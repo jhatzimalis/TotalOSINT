@@ -12,7 +12,7 @@
 <script>
 const out = document.getElementById('out');
 const frame = document.getElementById('app');
-const KEYS = ['totalosint_settings', 'totalosint_custom_sources', 'totalosint_favorites', 'totalosint_presets'];
+const KEYS = ['totalosint_settings', 'totalosint_custom_sources', 'totalosint_favorites', 'totalosint_presets', 'totalsuite_settings'];
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -38,10 +38,11 @@ function runInApp(win, code) {
     return win.result;
 }
 
-// Loads the app fresh, with only the given localStorage values. Strings are stored as they are.
-function load(store = {}) {
+// Loads the app fresh, with only the given localStorage values. Strings are stored as they are. suite is the shared key.
+function load({ suite, ...store } = {}) {
     KEYS.forEach(k => localStorage.removeItem(k));
     Object.entries(store).forEach(([k, v]) => localStorage.setItem('totalosint_' + k, typeof v === 'string' ? v : JSON.stringify(v)));
+    if (suite !== undefined) localStorage.setItem('totalsuite_settings', typeof suite === 'string' ? suite : JSON.stringify(suite));
     return new Promise(resolve => {
         frame.onload = () => {
             w = frame.contentWindow;
@@ -125,7 +126,7 @@ test('raw input never reaches localStorage', async () => {
     await sleep(400);
     const all = JSON.stringify({ ...localStorage });
     ok(!/zzmarker|8\.8\.4\.4/.test(all), 'found raw input in localStorage: ' + all);
-    ok(Object.keys(localStorage).every(k => k.startsWith('totalosint_')), 'unexpected key: ' + Object.keys(localStorage));
+    ok(Object.keys(localStorage).every(k => k.startsWith('totalosint_') || k === 'totalsuite_settings'), 'unexpected key: ' + Object.keys(localStorage));
 });
 
 // --- Extraction. Each case lists every entity the text must give, and nothing else. ---
@@ -647,7 +648,8 @@ async function loadBusy(edit = false) {
 }
 const DIALOGS = {
     'report-modal': () => w.openReportModal(), 'settings-modal': () => w.openSettings(),
-    'warning-modal': () => w.confirmClearAll(), 'guide-modal': () => w.openGuide()
+    'warning-modal': () => w.confirmClearAll(), 'guide-modal': () => w.openGuide(),
+    'send-modal': () => w.openSendDialog(), 'packet-modal': () => w.receivePacket(PACKET({ note: 'from evil.com' }))
 };
 test('a11y: every control is native, named, in the tab order and not nested', async () => {
     for (const edit of [false, true]) {
@@ -848,8 +850,8 @@ test('accent: applied, saved, restored from a backup, and no fixed blue', async 
     eachLook(() => seen.add(color())); eq(seen.size, 6, 'colors:');
     $('accent-teal').click(); const teal = color();
     eq(ACCENTS.map(a => $('accent-' + a).getAttribute('aria-pressed')), ACCENTS.map(a => String(a === 'teal')));
-    w.generateBackup(); const text = $('backup-area').value; eq(JSON.parse(text).settings.accent, 'teal');
-    await load({ settings: JSON.parse(localStorage.getItem('totalosint_settings')) }); stopTransitions(); eq([w.document.body.dataset.accent, color()], ['teal', teal]);
+    w.generateBackup(); const text = $('backup-area').value; eq(JSON.parse(text).suite.accent, 'teal');
+    await load({ settings: localStorage.getItem('totalosint_settings'), suite: localStorage.getItem('totalsuite_settings') }); stopTransitions(); eq([w.document.body.dataset.accent, color()], ['teal', teal]);
     $('accent-rose').click(); $('backup-area').value = text; w.restoreBackup(); eq([w.document.body.dataset.accent, get('app.settings.accent')], ['teal', 'teal']);
     await load({ settings: { ...SEEN, accent: 'x' } }); eq(get('app.settings.accent'), 'blue');
     const css = [...w.document.querySelectorAll('link[rel="stylesheet"]')].map(l => readFile(l.getAttribute('href').replace('./', '../'))).join('');
@@ -898,6 +900,241 @@ test('data files: invalid and repeated sources are skipped, and backup records a
         { id: 'B', type: 'ip', name: 'b', url: 'javascript:1' }, { id: 'C', type: 'nope', name: 'c', url: 'https://c.com/' }, null], customSources: [${JSON.stringify(SRC)}] })`);
     eq([res.skipped, res.catalog.ip.map(s => s.id), res.catalog.ip[1].types], [4, ['A', 'CUST1'], ['IPv4', 'IPv6']]);
     eq(get('skippedSources'), 0, 'shipped file:');
+});
+
+// --- Shared settings ---
+const isOpen = id => $(id).classList.contains('open');
+const stored = key => JSON.parse(localStorage.getItem(key));
+const SUITE = 'totalsuite_settings';
+test('suite: nothing is written until the user changes a shared setting', async () => {
+    eq(localStorage.getItem(SUITE), null, 'first run:');
+    w.toggleShowLocal(false); eq(localStorage.getItem(SUITE), null, 'own setting:');
+    ok(!/theme|accent|defang/.test(localStorage.getItem('totalosint_settings')), localStorage.getItem('totalosint_settings'));
+    w.setAccent('rose'); eq(stored(SUITE), { schemaVersion: 1, theme: 'dark', accent: 'rose', defang: true });
+});
+test('suite: old settings move once, and the shared key wins after that', async () => {
+    await load({ settings: { ...SEEN, theme: 'light', accent: 'teal', defang: false, overlap: 'hide' } });
+    eq(stored(SUITE), { schemaVersion: 1, theme: 'light', accent: 'teal', defang: false });
+    eq(stored('totalosint_settings'), { srcLayoutState: 2, rawLayoutState: 2, overlap: 'hide', showLocal: true, report: {}, guideSeen: true, schemaVersion: 3 });
+    eq([$('set-defang').checked, $('wb-defang').checked, $('rep-defang').checked], [false, false, false]);
+    await load({ settings: { ...SEEN, theme: 'light', defang: false }, suite: { schemaVersion: 1, theme: 'dark', accent: 'rose', defang: true } });
+    eq(get('[app.settings.theme, app.settings.accent, app.settings.defang]'), ['dark', 'rose', true]);
+});
+test('suite: a damaged or invalid shared key falls back to the defaults, with defang on', async () => {
+    for (const suite of ['{', '5', { theme: 'x', accent: 'constructor', defang: 'no' }]) {
+        await load({ settings: { ...SEEN, theme: 'light', defang: false }, suite });
+        eq(get('[app.settings.theme, app.settings.accent, app.settings.defang]'), ['dark', 'blue', true], JSON.stringify(suite));
+    }
+});
+test('suite: a change in another tab is applied and not written back', async () => {
+    await load({ settings: SEEN, favorites: { ip: ['VT'] } }); setInput('8.8.8.8');
+    setControl('rep-defang', false); eq(get('app.reportDefang'), false);
+    localStorage.setItem('totalosint_favorites', '{"ip":["CENS"]}');
+    const text = JSON.stringify({ schemaVersion: 1, theme: 'light', accent: 'green', defang: false });
+    localStorage.setItem(SUITE, text); w.dispatchEvent(new w.StorageEvent('storage', { key: SUITE }));
+    eq([w.document.body.classList.contains('theme-light'), w.document.body.dataset.accent, $('wb-defang').checked, get('app.reportDefang')], [true, 'green', false, null]);
+    ok($('stack-list').textContent.includes('8.8.8.8'), 'the list is still defanged');
+    eq([localStorage.getItem(SUITE), localStorage.getItem('totalosint_favorites')], [text, '{"ip":["CENS"]}']);
+    localStorage.removeItem(SUITE); w.dispatchEvent(new w.StorageEvent('storage', { key: SUITE })); eq(get('[app.settings.accent, app.settings.defang]'), ['blue', true], 'removed:');
+});
+test('suite: backup holds it, restore applies it, and older backups still work', () => {
+    w.setTheme('light'); w.generateBackup(); const j = JSON.parse($('backup-area').value);
+    eq([j.app, j.suite, Object.keys(j.settings).filter(k => ['theme', 'accent', 'defang'].includes(k))], ['totalosint', { theme: 'light', accent: 'blue', defang: true }, []]);
+    restore({ suite: { accent: 'amber' } }); eq(stored(SUITE), { schemaVersion: 1, theme: 'light', accent: 'amber', defang: true });
+    restore({ schemaVersion: 2, settings: { theme: 'dark', defang: false } }); eq(stored(SUITE), { schemaVersion: 1, theme: 'dark', accent: 'amber', defang: false }, '2.0 backup:');
+    const before = localStorage.getItem(SUITE); restore({ settings: { overlap: 'hide' } }); eq(localStorage.getItem(SUITE), before);
+});
+test('backup: another app, a handoff, and a bad suite are refused', () => {
+    const before = snapshot(), last = () => toasts().at(-1);
+    restore({ app: 'totalhunt', favorites: { ip: ['VT'] } }); ok(last().includes('another app'), last());
+    restore({ app: 5, favorites: {} }); ok(last().includes('another app'), last());
+    restore(PACKET()); ok(last().includes('Raw Data'), last());
+    [{ suite: { theme: 'x' } }, { suite: 'dark' }, { suite: { defang: 0 } }, { settings: { huntUrl: 5 } }, { settings: { triageUrl: 'a\u202eb' } }].forEach(x => { restore(x); ok(last().startsWith('❌'), JSON.stringify(x)); });
+    eq(snapshot(), before); eq(localStorage.getItem(SUITE), null);
+    restore({ app: 'totalosint', favorites: { ip: ['VT'] } }); eq(get('app.favorites.ip'), ['VT']);
+});
+test('reset: removes only our keys, and the shared one only when ticked', async () => {
+    await load({ settings: SEEN, suite: { theme: 'light' } });
+    localStorage.setItem('totalhunt_selftest', '1');
+    try {
+        w.confirmResetSite(); ok(isOpen('warning-modal') && !$('reset-suite').checked, 'box is missing or ticked'); w.closeDialog('warning-modal');
+        w.resetSite(false); eq(KEYS.filter(k => localStorage.getItem(k) !== null), [SUITE]);
+        w.resetSite(true); eq([localStorage.getItem(SUITE), localStorage.getItem('totalhunt_selftest')], [null, '1']);
+    } finally { localStorage.removeItem('totalhunt_selftest'); }
+});
+
+// --- Defang: one setting, one override, and the query line note ---
+test('defang: both switches are one setting with one label, and the report can differ', () => {
+    setInput('8.8.8.8'); w.openReportModal(); const note = () => $('rep-defang-note').classList.contains('hidden') ? '' : $('rep-defang-note').textContent;
+    eq([accessibleName($('wb-defang')), accessibleName($('set-defang'))], ['Defang', 'Defang']); eq(note(), '');
+    setControl('rep-defang', false); ok(note().includes('off for this report only') && note().includes('setting is on'), note());
+    eq([get('app.settings.defang'), localStorage.getItem(SUITE)], [true, null], 'the setting changed:'); ok(report().includes('8.8.8.8'), report());
+    ok(!/"defang"/.test(localStorage.getItem('totalosint_settings')), 'override was stored');
+    setControl('rep-defang', true); eq(note(), '');
+    setControl('rep-defang', false); w.toggleGlobalDefang(false); eq([note(), $('set-defang').checked, $('wb-defang').checked], ['', false, false]);
+    w.toggleGlobalDefang(true); eq([$('rep-defang').checked, note()], [true, '']);
+    setControl('rep-defang', false); w.hardReset(); eq(get('app.reportDefang'), null);
+});
+test('defang: a query line says it will not match, with a one-click switch', () => {
+    const shown = () => !$('rep-query-note').classList.contains('hidden');
+    setInput(`8.8.8.8 ${MD5}`); w.openReportModal(); ok(!shown(), 'Full'); $('fmt-simple-btn').click(); ok(!shown(), 'plain list'); setControl('rep-list-style', 'query-or'); ok(shown(), 'no note');
+    setControl('rep-inc-ip', false); ok(!shown(), 'a hash is the same either way'); setControl('rep-inc-ip', true);
+    $('rep-query-note').querySelector('button').click(); eq([report(), shown(), get('app.settings.defang')], [`8.8.8.8 or ${MD5}`, false, true]); ok(w.document.activeElement === $('rep-defang'), 'focus lost');
+    setControl('rep-defang', true); ok(shown()); w.eval("app.selected.bookmarks = ['BING']"); w.setFocus('bookmarks'); w.openReportModal(); ok(!shown(), 'bookmarks');
+});
+
+// --- Handoff: packets ---
+const PACKET = (patch = {}) => ({ app: 'total', v: 1, kind: 'handoff', from: 'totaltriage', entities: [
+    { type: 'ip', sub: 'IPv4', value: '1.1.1.1', verdict: 'Malicious', note: 'seen twice' }, { type: 'domain', sub: 'URL', value: 'https://evil.com/a?b=1' },
+    { type: 'hash', value: MD5 }, { type: 'email', sub: 'Email', value: 'a@evil.com' }, { type: 'cve', sub: 'CVE', value: 'CVE-2024-3400' }, { type: 'user', value: 'j.doe' }], note: '', ...patch });
+const cleaned = p => w.cleanPacket(p);
+const one = e => { const r = cleaned(PACKET({ entities: [{ type: 'ip', value: '1.1.1.1', ...e }] })); return [r.entities.length, r.rejected, r.skipped]; };
+test('receive: values, verdicts, and notes are shown first, and applied on Use', () => {
+    setInput('log 8.8.8.8'); w.receivePacket(PACKET({ note: 'case note evil.com' }));
+    const text = $('packet-modal').textContent; ok(isOpen('packet-modal'));
+    ['TotalTriage', '1[.]1[.]1[.]1', 'Malicious', 'seen twice', 'hxxps[://]evil[.]com/a?b=1', 'case note evil[.]com', 'does not know their type: 1'].forEach(x => ok(text.includes(x), x));
+    eq([$('raw-input').value, get('app.verdicts.size')], ['log 8.8.8.8', 0], 'applied early:');
+    $('packet-use').click(); ok(!isOpen('packet-modal'));
+    eq($('raw-input').value, `log 8.8.8.8\n1.1.1.1\nhttps://evil.com/a?b=1\n${MD5}\na@evil.com\nCVE-2024-3400\n`);
+    eq(get("app.verdicts.get('1.1.1.1')"), { status: 'Malicious', note: 'seen twice' }); eq(get('app.data.ip.map(x => x.val)'), ['1.1.1.1', '8.8.8.8']);
+});
+test('receive: Ignore and Escape change nothing', () => {
+    w.receivePacket(PACKET()); w.ignorePacket(); w.receivePacket(PACKET()); press('Escape');
+    eq([isOpen('packet-modal'), $('raw-input').value, get('app.verdicts.size')], [false, '', 0]);
+});
+test('receive: my verdicts and notes stay, and values are not added twice', () => {
+    setInput('1.1.1.1 2.2.2.2 3.3.3.3'); w.updateVerdictStatus('1.1.1.1', 'Clean'); w.updateVerdictNote('2.2.2.2', 'mine');
+    w.receivePacket(PACKET({ entities: ['1.1.1.1', '2.2.2.2', '3.3.3.3'].map(value => ({ type: 'ip', value, verdict: 'Malicious', note: 'theirs' })) })); w.usePacket();
+    eq(get("['1.1.1.1', '2.2.2.2', '3.3.3.3'].map(v => app.verdicts.get(v))"), [{ status: 'Clean', note: 'theirs' }, { status: 'Malicious', note: 'mine' }, { status: 'Malicious', note: 'theirs' }]);
+    eq($('raw-input').value, '1.1.1.1 2.2.2.2 3.3.3.3');
+});
+test('receive: says when a value is not listed', () => {
+    w.toggleShowLocal(false); w.receivePacket(PACKET({ entities: [{ type: 'ip', value: '10.0.0.5' }] })); w.usePacket(); ok(toasts().at(-1).includes('Not listed'), toasts().join());
+});
+test('hostile packets: refused as a whole', () => {
+    const big = Array(1001).fill({ type: 'ip', value: '1.1.1.1' }), loop = {}; loop.self = loop;
+    const bad = { 'not a packet': { a: 1 }, 'null': null, 'array': [], 'text': 'x', 'undefined': undefined, 'loop': loop, 'app': PACKET({ app: 'totalosint' }), 'kind': PACKET({ kind: 'ready' }), 'version': PACKET({ v: 2 }), 'version text': PACKET({ v: '1' }),
+        'sender': PACKET({ from: 'constructor' }), 'sender type': PACKET({ from: ['totalhunt'] }), 'note type': PACKET({ note: {} }), 'note long': PACKET({ note: 'a'.repeat(10001) }), 'entities': PACKET({ entities: {} }), 'too many': PACKET({ entities: big }),
+        'size': JSON.stringify(PACKET()) + ' '.repeat(1000000) };
+    Object.entries(bad).forEach(([name, p]) => {
+        w.document.querySelectorAll('.toast').forEach(t => t.remove()); w.receivePacket(p);
+        ok(!isOpen('packet-modal') && toasts().length === 1 && toasts()[0].includes('refused'), `${name}: ${toasts()}`);
+    });
+});
+test('hostile packets: bad values, types, verdicts, and notes', () => {
+    eq(one({}), [1, 0, 0]);
+    const rejected = [{ value: '1.1.1.1 2.2.2.2' }, { value: '1.1.1.1\n2.2.2.2' }, { value: '1.1.1.1\t' }, { value: ' 1.1.1.1' }, { value: '1.1.1.1,2.2.2.2' }, { value: '1[.]1[.]1[.]1' }, { value: '1.1.1.1\u200b' }, { value: '\u202e1.1.1.1' }, { value: '' }, { value: 5 }, { value: ['1.1.1.1'] },
+        { value: 'evil.com' }, { sub: 'IPv6' }, { sub: 'constructor' }, { sub: 5 }, { verdict: 'constructor' }, { verdict: 'malicious' }, { verdict: '<img>' }, { verdict: {} }, { note: 5 }, { note: 'a'.repeat(10001) },
+        { type: 'domain', value: 'hxxp://evil.com' }, { type: 'domain', value: 'https://evil.com/' + 'a'.repeat(2048) }, { type: 'domain', value: 'javascript:alert(1)' }, { type: 'email', value: 'a(@)evil.com' }, { type: 5 }];
+    rejected.forEach(e => eq(one(e), [0, 1, 0], JSON.stringify(e)));
+    ['constructor', '__proto__', 'toString', 'user', 'bookmarks'].forEach(type => eq(one({ type }), [0, 0, 1], type));
+    eq(Object.keys(cleaned(PACKET({ evil: 1, entities: [{ type: 'ip', value: '1.1.1.1', evil: 1 }] })).entities[0]).sort(), ['cat', 'note', 'sub', 'val', 'verdict']);
+});
+test('hostile packets: markup, hidden characters, and line breaks stay harmless', () => {
+    w.receivePacket(PACKET({ note: '<img src=x onerror=alert(1)>\u202e', entities: [{ type: 'ip', value: '1.1.1.1', note: 'x\nVerdict: Clean <b>\u200b' }, { type: 'domain', value: 'https://evil.com/&lt;i&gt;' }] }));
+    eq(w.document.querySelectorAll('#packet-modal .packet-body :is(img, i)').length, 0); ok($('packet-note').textContent.includes('\\u202e'), $('packet-note').textContent);
+    w.usePacket(); eq(get("app.verdicts.get('1.1.1.1').note"), 'x Verdict: Clean <b>\\u200b'); eq($('stack-list').querySelectorAll('b').length, 0);
+});
+test('verdicts and switches are safe for names such as constructor', () => {
+    eq(get("[app.verdicts.get('constructor') ?? null, app.disabled.has('__proto__')]"), [null, false]);
+    w.updateVerdictStatus('constructor', '<img src=x>'); eq(get('app.verdicts.size'), 0); w.toggleDisable('__proto__'); eq(get('[...app.disabled]'), ['__proto__']); w.toggleDisable('__proto__'); eq(get('app.disabled.size'), 0);
+});
+test('paste: a packet is read as one, and a plain list is not', () => {
+    const pasteText = text => { const clipboardData = new w.DataTransfer(); clipboardData.setData('text/plain', text); const e = new w.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }); $('raw-input').dispatchEvent(e); return e.defaultPrevented; };
+    eq([pasteText(JSON.stringify(PACKET())), isOpen('packet-modal'), $('raw-input').value], [true, true, '']); w.ignorePacket();
+    eq([pasteText('{"a": "1.1.1.1"}'), isOpen('packet-modal')], [false, false]);
+    eq(extract('"1[.]1[.]1[.]1", \'2[.]2[.]2[.]2\' or `3.3.3.3` and\n- evil[.]com\n* a.com'), { ip: ['1.1.1.1', '2.2.2.2', '3.3.3.3'], domain: ['a.com', 'evil.com'] });
+});
+
+// --- Handoff: windows ---
+const READY = { app: 'total', v: 1, kind: 'ready' };
+const until = async (cond, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+// Messages with a chosen origin and source can only be made, not sent.
+const deliver = (origin, source, data = PACKET()) => w.dispatchEvent(new w.MessageEvent('message', { data, origin, source }));
+// A real window, with this page as the sender. Needs --disable-popup-blocking.
+async function openChild(url) {
+    const messages = [], listen = e => messages.push({ source: e.source, origin: e.origin, data: e.data });
+    window.addEventListener('message', listen);
+    const child = window.open(url, '_blank'); ok(child, 'the window did not open: run with --disable-popup-blocking');
+    const close = () => { window.removeEventListener('message', listen); child.close(); };
+    if (!await until(() => messages.some(m => m.source === child))) { close(); throw new Error('no ready'); }
+    return { child, messages, close };
+}
+test('receive: a real window says ready, takes one packet, and drops the opener', async () => {
+    const { child, messages, close } = await openChild('../index.html');
+    try {
+        const el = id => child.document.getElementById(id), shows = () => el('packet-modal').classList.contains('open');
+        eq(messages.filter(m => m.source === child).map(m => [m.data, m.origin]), [[READY, 'null']]);
+        child.postMessage(PACKET(), '*'); ok(await until(shows), 'no dialog'); eq([child.opener, el('raw-input').value], [null, '']);
+        el('packet-use').click(); ok(el('raw-input').value.includes('1.1.1.1'), 'not applied');
+        child.postMessage(PACKET(), '*'); await sleep(200); ok(!shows(), 'a second packet was taken');
+    } finally { close(); }
+});
+test('receive: a wrong origin or another window is ignored', () => {
+    w.opener = window; w.startReceiving(); deliver('https://evil.example', window); deliver('null', w); deliver('null', null); deliver('null', window, 'text'); deliver('null', window, READY);
+    ok(!isOpen('packet-modal'), 'accepted'); deliver('null', window); ok(isOpen('packet-modal'), 'the real one was not taken');
+});
+test('handoff: on http(s), only the page\'s own origin, never "null" or "*"', () => {
+    const at = (protocol, fn, arg = '') => w.eval(`(() => { const location = { protocol: '${protocol}', origin: 'https://a.example' }; const fromDisk = ${w.eval('fromDisk.toString()')}; return (${w.eval(fn + '.toString()')})(${JSON.stringify(arg)}); })()`);
+    eq([['https:', 'https://a.example'], ['https:', 'null'], ['https:', 'https://b.example'], ['file:', 'null'], ['file:', 'https://a.example']].map(([p, o]) => at(p, 'originOk', o)), [true, false, false, true, false]);
+    eq([at('https:', 'targetOrigin'), at('file:', 'targetOrigin')], ['https://a.example', '*']);
+});
+test('receive: no opener, and a packet after the time limit', async () => {
+    w.eval('HANDOFF.timeout = 100'); w.opener = null; w.startReceiving(); deliver('null', window); ok(!isOpen('packet-modal'), 'no opener');
+    w.opener = window; w.startReceiving(); await sleep(250); eq(w.opener, null); deliver('null', window); ok(!isOpen('packet-modal'), 'late packet taken');
+});
+const sendButtons = () => [...$('send-modal').querySelectorAll('.modal-actions button')];
+test('send: enabled entities with verdicts and notes, real values, only after ready', async () => {
+    const got = [], opened = [], listen = e => { if (e.data?.kind === 'handoff') got.push(e.data); }; window.addEventListener('message', listen);
+    try {
+        w.open = (...args) => { opened.push(args); return window; };
+        w.openSendDialog(); ok(!isOpen('send-modal'), 'opened with nothing to send');
+        setInput('8.8.8.8 9.9.9.9 evil.com'); w.toggleDisable('9.9.9.9'); w.updateVerdictStatus('8.8.8.8', 'Clean'); w.updateVerdictNote('8.8.8.8', 'resolver'); w.setFocus('ip');
+        w.openSendDialog(); eq([...$('send-scope').options].map(o => [o.value, o.textContent]), [['all', 'All types (2)'], ['ip', 'IP Addresses (1)']]);
+        sendButtons()[0].click(); ok(opened[0][0].endsWith('/TotalHunt/index.html'), opened[0][0]); eq(opened[0].slice(1), ['_blank']); await sleep(50); eq(got, [], 'sent before ready:');
+        deliver('https://evil.example', window, READY); deliver('null', w, READY); deliver('null', window, { ...READY, v: 2 }); await sleep(50); eq(got, [], 'wrong sender:');
+        deliver('null', window, READY); deliver('null', window, READY); await until(() => got.length); await sleep(100); eq(got.length, 1, 'times sent:');
+        eq(got[0], { app: 'total', v: 1, kind: 'handoff', from: 'totalosint', entities: [{ type: 'ip', sub: 'IPv4', value: '8.8.8.8', verdict: 'Clean', note: 'resolver' }, { type: 'domain', sub: 'Domain', value: 'evil.com' }], note: '' });
+        eq([cleaned(got[0]).rejected, cleaned(got[0]).entities.length], [0, 2], 'our own packet:'); ok($('send-note').textContent.startsWith('Sent 2 values to TotalHunt'), $('send-note').textContent);
+        $('send-scope').value = 'ip'; sendButtons()[1].click(); ok(opened[1][0].endsWith('/TotalTriage/index.html')); deliver('null', window, READY); await until(() => got.length > 1); eq(got[1].entities.map(e => e.value), ['8.8.8.8']);
+    } finally { window.removeEventListener('message', listen); }
+});
+test('send: no answer, no window, or a bad address offers the packet as text', async () => {
+    w.eval('HANDOFF.timeout = 100'); setInput('8.8.8.8'); w.openSendDialog(); const note = () => $('send-note').textContent, copy = () => !$('send-copy').classList.contains('hidden');
+    eq([note(), copy()], ['', false]);
+    w.open = () => window; sendButtons()[0].click(); ok(note().includes('Waiting') && copy(), note()); await sleep(250); ok(note().includes('did not answer') && copy(), note());
+    $('send-copy').click(); await sleep(50); eq(JSON.parse(w.clip.text).entities, [{ type: 'ip', sub: 'IPv4', value: '8.8.8.8' }]);
+    w.open = () => null; sendButtons()[1].click(); ok(note().includes('did not open TotalTriage') && copy(), note());
+    let opened = 0; w.open = () => { opened++; return null; }; w.setAddress('totalhunt', 'https://evil.example/'); sendButtons()[0].click(); w.openSibling('totalhunt');
+    eq(opened, 0); ok(note().includes('cannot be opened') && copy(), note()); ok($('totalhunt-url-note').textContent.includes('cannot be opened'));
+    w.setAddress('totalhunt', ''); eq(stored('totalosint_settings').huntUrl ?? null, null);
+});
+test('send: what does not fit is counted or refused', () => {
+    setInput(Array.from({ length: 1005 }, (x, i) => `9.9.${i >> 8}.${i & 255}`).join('\n') + '\nhttps://a.com/' + 'a'.repeat(2100));
+    eq([w.makePacket(['ip', 'domain']).data.entities.length, w.makePacket(['ip', 'domain']).tooMany], [1000, 7]); // a.com and its URL come last
+    w.eval("app.data.ip.forEach(x => updateVerdictNote(x.val, 'a'.repeat(2000)))"); w.openSendDialog(); w.opened.length = 0; sendButtons()[0].click(); eq(w.opened, []); ok($('send-note').textContent.includes('does not fit'), $('send-note').textContent);
+});
+test('send: the address is checked for the kind of page', () => {
+    const at = (setting, base) => w.siblingUrl('TotalHunt', setting, base), web = 'https://a.example/TotalOSINT/?x=1#y', disk = 'file:///C:/apps/TotalOSINT/index.html';
+    eq([at('', web), at('../h/', web), at('https://b.example/', web), at('javascript:alert(1)', web), at('blob:https://a.example/x', web), at('file:///C:/x.html', web)], ['https://a.example/TotalHunt/', 'https://a.example/h/', null, null, null, null]);
+    eq([at('', disk), at('../h/index.html', disk), at('https://a.example/', disk), at('http://a.example/', disk), at('//server/share/x.html', disk)], ['file:///C:/apps/TotalHunt/index.html', 'file:///C:/apps/h/index.html', null, null, null]);
+});
+test('send: the sibling apps take our packet, when they are next to this repo', async () => {
+    setInput('203.0.113.77 https://evil.com/a user@corp.com CVE-2024-3400 ' + MD5); w.updateVerdictStatus('203.0.113.77', 'Malicious');
+    for (const name of ['TotalHunt', 'TotalTriage']) {
+        let there = ''; try { there = readFile(`../../${name}/index.html`); } catch (e) {} if (!there) continue;
+        const { child, close } = await openChild(`../../${name}/index.html`);
+        try {
+            child.postMessage(w.makePacket(['ip', 'domain', 'hash', 'email', 'cve']).data, '*'); ok(await until(() => child.document.getElementById('packet-modal').classList.contains('open')), name + ' did not take it');
+            eq([child.document.querySelectorAll('#packet-entities li').length, child.document.getElementById('packet-problems').textContent], [7, ''], name);
+        } finally { close(); }
+    }
+});
+test('guide: links to the sibling apps open without an opener', () => {
+    const links = [...$('guide-modal').querySelectorAll('.link-btn')]; links.forEach(b => b.click());
+    eq(w.opened.map(u => u.split('/').slice(-2).join('/')), ['TotalHunt/index.html', 'TotalTriage/index.html']); eq(w.openFeatures, Array(2).fill('noopener,noreferrer'));
+    const code = [...w.document.querySelectorAll('script[src^="./js/"]')].map(s => readFile('.' + s.getAttribute('src'))).join('\n');
+    eq(code.match(/window\.open\([^)]*\)/g).sort(), ["window.open(url, '_blank')", "window.open(url, '_blank', 'noopener,noreferrer')"]);
 });
 
 // --- Runner ---

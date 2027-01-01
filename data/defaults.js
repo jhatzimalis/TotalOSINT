@@ -9,5 +9,6 @@ totalosintData('defaults', {
     "domain": { "1": ["VT", "USIO"] },
     "hash": { "1": ["VT", "MLBZ"] }
   },
-  "settings": {}
+  "settings": {},
+  "suite": {}
 });

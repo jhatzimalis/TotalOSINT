@@ -56,7 +56,7 @@ function executeInvestigation() {
 
     if(selIds.length === 0) return showToast('Select sources first.', 'error');
 
-    const items = app.data[cat].filter(x => !app.disabled[x.val]);
+    const items = app.data[cat].filter(x => !app.disabled.has(x.val));
     const uniqueUrls = new Set();
     const skipped = {}; // entity type -> IDs of the sources that don't apply to it
     let hasDirect = false;

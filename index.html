@@ -85,6 +85,7 @@
                 <span>Workbench</span>
                 <div style="display: flex; gap: 4px;">
                     <button class="icon-btn" onclick="openReportModal()" title="Generate Report" aria-label="Generate report">📜</button>
+                    <button class="icon-btn" onclick="openSendDialog()" title="Send to another app" aria-label="Send to another app">📤</button>
                     <button class="icon-btn" onclick="executeInvestigation()" title="Open Investigations" aria-label="Open investigations">🚀</button>
                 </div>
             </div>
@@ -101,7 +102,7 @@
                         <span class="toggle-slider"></span>
                     </div>
                 </label>
-                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;" title="Global Defang">
+                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;" title="Show indicators defanged. The same setting as in Settings.">
                     <span style="font-size:0.7rem; font-weight:600; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.5px;">Defang</span>
                     <div class="toggle-switch" style="transform: scale(0.75); width:30px; margin:0; transform-origin: right center;">
                         <input type="checkbox" role="switch" id="wb-defang" onchange="toggleGlobalDefang(this.checked)">
@@ -186,6 +187,11 @@
     <button class="btn-fancy" onclick="openReportModal()">
         <div aria-hidden="true" class="btn-fancy-icon">📜</div>
         <div class="btn-fancy-text">Report</div>
+    </button>
+
+    <button class="btn-fancy" onclick="openSendDialog()" title="Send to TotalHunt or TotalTriage">
+        <div aria-hidden="true" class="btn-fancy-icon">📤</div>
+        <div class="btn-fancy-text">Send</div>
     </button>
     
     <button class="btn-fancy btn-primary" onclick="executeInvestigation()">
@@ -293,7 +299,12 @@
                 </div>
             </div>
 
-            <textarea id="report-output" class="form-input" style="flex:1; resize:none; font-family:'Consolas', monospace; min-height:300px;" aria-label="Report text" spellcheck="false" autocomplete="off" data-gramm="false" oninput="editReport(this.value)"></textarea>
+            <p class="rep-note hidden" id="rep-defang-note" role="status"></p>
+            <div class="rep-note rep-warning hidden" id="rep-query-note" role="status">
+                <span>Defang is on, so this line will not match anything in a SIEM.</span>
+                <button class="btn-fancy btn-sm" onclick="useRealValues()"><div class="btn-fancy-text">Use real values in this report</div></button>
+            </div>
+            <textarea id="report-output" class="form-input" style="flex:1; resize:none; font-family:'Consolas', monospace; min-height:300px;" aria-label="Report text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false" oninput="editReport(this.value)"></textarea>
         </div>
         <div style="padding:10px 15px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px;">
             <span class="text-muted hidden" id="rep-edited" role="status" style="font-size:0.8rem; flex:1 1 180px;">Edited. Regenerate to use the current data and options.</span>
@@ -351,7 +362,7 @@
                     <label class="toggle-switch"><input type="checkbox" role="switch" aria-labelledby="set-defang-label" aria-describedby="set-defang-desc" id="set-defang" onchange="toggleGlobalDefang(this.checked)"><span class="toggle-slider"></span></label>
                     <div>
                         <div id="set-defang-label" style="font-weight:600; font-size:0.9rem;">Defang</div>
-                        <div id="set-defang-desc" class="text-muted" style="font-size:0.8rem;">Automatically defang indicators (e.g. 1[.]1[.]1[.]1 or hxxp[://]) in the UI, Copy, and Reports.</div>
+                        <div id="set-defang-desc" class="text-muted" style="font-size:0.8rem;">Automatically defang indicators (e.g. 1[.]1[.]1[.]1 or hxxp[://]) in the UI, Copy, and Reports. The same switch as in the Workbench. A report can differ for itself.</div>
                     </div>
                 </div>
             </div>
@@ -370,9 +381,20 @@
             <div style="height:1px; background:var(--border); width:100%; flex-shrink:0;"></div>
 
             <div>
+                <div style="font-weight:600; margin-bottom:5px;">Other Total apps</div>
+                <p class="text-muted" style="font-size:0.8rem; margin:0 0 10px 0;">Theme, accent color, and Defang are shared with TotalHunt and TotalTriage. Fill in an address only if that app is not in a folder of its name next to this one.</p>
+                <div class="form-row"><label for="totalhunt-url">TotalHunt address</label><input class="form-input" type="text" id="totalhunt-url" maxlength="500" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false" placeholder="../TotalHunt/" onchange="setAddress('totalhunt', this.value)"></div>
+                <p class="address-note" id="totalhunt-url-note" role="status"></p>
+                <div class="form-row" style="margin-top:8px;"><label for="totaltriage-url">TotalTriage address</label><input class="form-input" type="text" id="totaltriage-url" maxlength="500" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false" placeholder="../TotalTriage/" onchange="setAddress('totaltriage', this.value)"></div>
+                <p class="address-note" id="totaltriage-url-note" role="status"></p>
+            </div>
+
+            <div style="height:1px; background:var(--border); width:100%; flex-shrink:0;"></div>
+
+            <div>
                 <label for="backup-area" style="font-weight:600; display:block; margin-bottom:5px; cursor:default;">Data Backup / Restore</label>
-                <p class="text-muted" style="font-size:0.8rem; margin:0 0 10px 0;">Export your Custom Sources, Favorites, Presets, and Settings to JSON text.</p>
-                <textarea id="backup-area" class="backup-textarea" spellcheck="false" autocomplete="off" placeholder="Paste JSON here to restore..."></textarea>
+                <p class="text-muted" style="font-size:0.8rem; margin:0 0 10px 0;">Export your Custom Sources, Favorites, Presets, and Settings to JSON text. Do not put case data in custom sources.</p>
+                <textarea id="backup-area" class="backup-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false" placeholder="Paste JSON here to restore..."></textarea>
             </div>
         </div>
         <div style="padding:10px 15px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; gap:10px; background: rgba(0,0,0,0.02); align-items: center;">
@@ -388,6 +410,47 @@
                  <div aria-hidden="true" class="btn-fancy-icon" style="background: transparent;">⚠️</div>
                 <div class="btn-fancy-text">Reset Site</div>
             </button>
+        </div>
+    </div>
+</div>
+
+<!-- === Send Modal === -->
+<div class="modal-overlay" id="send-modal">
+    <div role="dialog" aria-modal="true" aria-labelledby="send-modal-title" aria-describedby="send-desc" class="modal" style="max-width:520px;">
+        <div class="modal-header">
+            <span id="send-modal-title">Send to another app</span>
+            <button class="icon-btn" title="Close" aria-label="Close" onclick="closeDialog('send-modal')">×</button>
+        </div>
+        <div class="modal-body packet-body">
+            <p id="send-desc">Opens the app in a new tab and hands over the enabled entities with their verdicts and notes. Values are sent as they are, not defanged.</p>
+            <div class="form-row"><label for="send-scope">Entities</label><select class="form-select" id="send-scope"></select></div>
+            <p id="send-note" role="status"></p>
+            <button class="btn-fancy btn-sm hidden" id="send-copy" title="Your clipboard history may keep it"><div class="btn-fancy-text">Copy instead</div></button>
+        </div>
+        <div class="modal-actions">
+            <button class="btn-fancy btn-primary" data-autofocus onclick="sendTo('totalhunt')"><div class="btn-fancy-text">Send to TotalHunt</div></button>
+            <button class="btn-fancy btn-primary" onclick="sendTo('totaltriage')"><div class="btn-fancy-text">Send to TotalTriage</div></button>
+        </div>
+    </div>
+</div>
+
+<!-- === Handoff Modal === -->
+<div class="modal-overlay" id="packet-modal" style="z-index:2500;">
+    <div role="dialog" aria-modal="true" aria-labelledby="packet-modal-title" aria-describedby="packet-from" class="modal" style="max-width:560px;">
+        <div class="modal-header">
+            <span id="packet-modal-title">Values from another app</span>
+            <button class="icon-btn" title="Close" aria-label="Close" onclick="ignorePacket()">×</button>
+        </div>
+        <div class="modal-body packet-body">
+            <p id="packet-from"></p>
+            <ul class="packet-problems" id="packet-problems"></ul>
+            <ul class="packet-entities" id="packet-entities"></ul>
+            <p class="packet-note" id="packet-note"></p>
+            <p class="text-muted">Use adds the values to Raw Data. Verdicts and notes you already have stay.</p>
+        </div>
+        <div class="modal-actions">
+            <button class="btn-fancy" data-autofocus onclick="ignorePacket()"><div class="btn-fancy-text">Ignore</div></button>
+            <button class="btn-fancy btn-primary" id="packet-use" onclick="usePacket()"><div class="btn-fancy-text">Use</div></button>
         </div>
     </div>
 </div>
@@ -427,7 +490,8 @@
                 <li><b>Open</b> looks up every enabled entity in each selected source, in new tabs. Allow pop-ups for this page if your browser blocks them.</li>
                 <li><b>Report</b> turns the entities, verdicts, and links into text you can edit and copy.</li>
             </ol>
-            <p class="guide-note">Your raw data stays in this tab. Entities are sent to a source only when you open it.</p>
+            <p class="guide-note">Related apps: <button class="link-btn" onclick="openSibling('totalhunt')">TotalHunt</button> builds log queries, and <button class="link-btn" onclick="openSibling('totaltriage')">TotalTriage</button> guides an investigation. <b>Send</b> hands your entities to either one.</p>
+            <p class="guide-note">Your raw data stays in this tab. Entities go to a source or another app only when you send them there. Copied text can stay in your clipboard history. TotalOSINT cannot protect you from a malicious browser extension, a compromised computer, another page on the same web address (or, from disk, another local HTML file), or a compromised GitHub account.</p>
             <p class="guide-note">Shortcuts: <kbd>/</kbd> goes to Raw Data. <kbd>Alt+Shift+1</kbd> to <kbd>6</kbd> applies a preset. <kbd>Esc</kbd> closes a window.</p>
         </div>
         <div style="padding:10px 15px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
@@ -461,6 +525,7 @@
 <script src="./js/report.js"></script>
 <script src="./js/dialogs.js"></script>
 <script src="./js/settings.js"></script>
+<script src="./js/handoff.js"></script>
 <script src="./js/main.js"></script>
 </body>
 </html>

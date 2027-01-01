@@ -20,9 +20,9 @@ function saveReportPref(key, value) {
     saveState();
 }
 
-// Puts the saved preferences back into the report controls. Until it is changed there, Defang follows the global setting.
+// Puts the saved preferences back into the report controls. Defang follows the setting unless this report overrides it.
 function applyReportPrefs() {
-    const prefs = { ...REPORT_DEFAULTS, defang: app.settings.defang, ...app.settings.report };
+    const prefs = { ...REPORT_DEFAULTS, ...app.settings.report, defang: app.reportDefang ?? app.settings.defang };
     Object.entries(REPORT_CONTROLS).forEach(([id, key]) => {
         const el = document.getElementById(id);
         if(el.type === 'checkbox') el.checked = prefs[key];
@@ -137,6 +137,27 @@ function showReport(text) {
     const edited = app.reportEdits[reportKind()];
     document.getElementById('report-output').value = edited ?? text;
     document.getElementById('rep-edited').classList.toggle('hidden', edited === null);
+    showDefangNotes();
+}
+
+// Says when the report does not follow the Defang setting, and when a query line would find nothing because of it.
+function showDefangNotes() {
+    const isIoc = reportKind() === 'ioc', on = document.getElementById('rep-defang').checked;
+    const note = document.getElementById('rep-defang-note');
+    note.classList.toggle('hidden', !isIoc || app.reportDefang === null);
+    note.textContent = `Defang is ${on ? 'on' : 'off'} for this report only. The Defang setting is ${app.settings.defang ? 'on' : 'off'}.`;
+
+    const isQuery = document.getElementById('rep-mode').value === 'simple' && document.getElementById('rep-list-style').value.startsWith('query-');
+    // Hashes and CVEs are the same either way.
+    const changed = ENTITY_CATS.some(cat => document.getElementById(`rep-inc-${cat}`).checked && app.data[cat].some(x => !app.disabled.has(x.val) && defang(x.val) !== x.val));
+    document.getElementById('rep-query-note').classList.toggle('hidden', !(isIoc && on && isQuery && changed));
+}
+
+// The button next to the query line note. It hides itself, so focus goes to the option it changed.
+function useRealValues() {
+    const box = document.getElementById('rep-defang');
+    box.click();
+    box.focus();
 }
 
 function editReport(text) {
@@ -167,7 +188,8 @@ function handleReportOption(e) {
         else el.value = app.settings.report[key] ?? REPORT_DEFAULTS[key];
         return;
     }
-    if(key) saveReportPref(key, el.type === 'checkbox' ? el.checked : el.value);
+    if(key === 'defang') app.reportDefang = el.checked === app.settings.defang ? null : el.checked;
+    else if(key) saveReportPref(key, el.type === 'checkbox' ? el.checked : el.value);
     if(el.id === 'rep-sep-type') toggleSepCount();
     else generateReport();
 }
@@ -193,7 +215,7 @@ function defangText(text) {
 // All values of all types on one line, ready to paste into a search. Returns '' if there are no entities.
 function buildQueryLine(cats, listStyle, q, defangRep) {
     const joiner = { 'query-or': ' or ', 'query-and': ' and ', 'query-comma': ', ' }[listStyle];
-    const entities = cats.flatMap(cat => app.data[cat].filter(x => !app.disabled[x.val]).map(x => ({ ...x, cat })));
+    const entities = cats.flatMap(cat => app.data[cat].filter(x => !app.disabled.has(x.val)).map(x => ({ ...x, cat })));
     if(entities.length === 0) return '';
     const line = entities.map(({ val }) => `${q}${defangRep ? defang(val) : val}${q}`).join(joiner);
     if(!document.getElementById('rep-simple-refs').checked) return line;
@@ -252,7 +274,7 @@ function generateReport() {
     }
 
     cats.forEach(cat => {
-        const items = app.data[cat].filter(x => !app.disabled[x.val]);
+        const items = app.data[cat].filter(x => !app.disabled.has(x.val));
         const showRefsSimple = document.getElementById('rep-simple-refs').checked;
         const selIds = app.selected[cat] ||[];
         const onlyRefs = (items.length === 0 && mode === 'simple' && showRefsSimple);
@@ -289,7 +311,7 @@ function generateReport() {
             items.forEach((obj) => {
                 let entry = "";
                 const val = defangRep ? defang(obj.val) : obj.val;
-                const v = app.verdicts[obj.val] || { status: 'Untriaged' };
+                const v = app.verdicts.get(obj.val) || { status: 'Untriaged' };
                 
                 entry += `${obj.sub}: ${q}${val}${q}`;
                 if(showVerdict) {

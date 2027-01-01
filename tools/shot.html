@@ -8,7 +8,8 @@
 <body>
 <!-- ?w=390&theme=dark|light, plus &state=busy for sample data, a selection and edit mode.
      state=selected: the same without edit mode, and with the selected list open. state=report: an edited report.
-     state=form: the source form. state=guide, state=settings: that window. The guide is closed in every other state.
+     state=form: the source form. state=query: a defanged query line. state=send, state=packet: the handoff windows.
+     state=guide, state=settings: that window. The guide is closed in every other state.
      &accent=teal: an accent color. &focus=<CSS selector>: shows the focus ring on that control. &h=568: app height. -->
 <iframe id="app"></iframe>
 <script>
@@ -28,7 +29,9 @@ frame.onload = () => {
     const state = q.get('state');
     if (state !== 'guide') w.closeDialog('guide-modal');
     if (state === 'settings') w.openSettings();
-    if (!['busy', 'form', 'selected', 'report'].includes(state)) return;
+    if (state === 'packet') w.receivePacket({ app: 'total', v: 1, kind: 'handoff', from: 'totaltriage', note: 'Alert 1, seen on evil.com', entities: [
+        { type: 'ip', sub: 'IPv4', value: '203.0.113.77', verdict: 'Malicious', note: 'Sign-in from a new country' }, { type: 'domain', sub: 'URL', value: 'https://evil.com/login' }, { type: 'user', value: 'j.doe' }, { type: 'ip', value: 'x' }] });
+    if (!['busy', 'form', 'selected', 'report', 'query', 'send'].includes(state)) return;
     w.document.getElementById('raw-input').value = 'Login from 8.8.8.8 and 10.0.0.5\nGET https://evil.example.com/a/b.php?x=1\nhost bad.example.org\nmd5 d41d8cd98f00b204e9800998ecf8427e';
     const run = code => { const s = w.document.createElement('script'); s.textContent = code; w.document.head.appendChild(s); };
     run(`
@@ -37,12 +40,14 @@ frame.onload = () => {
         app.presets.ip = { 1: ['VT', 'AIPDB'], 2: ['VT'], 3: ['CENS', 'VT'], 4: ['ARIN'], 5: ['ARIN'], 6: ['CENS', 'AVOTX', 'VT'] };
         app.selected.ip = ['VT', 'AIPDB', 'CENS', 'HEBGP', 'GTREP'];
         app.expanded.add('8.8.8.8');
-        app.verdicts['8.8.8.8'] = { status: 'Clean', note: 'resolver' };
+        app.verdicts.set('8.8.8.8', { status: 'Clean', note: 'resolver' });
         buildSourceList(); analyzeInput();
     `);
     if (state === 'busy' || state === 'form') w.toggleSourceEditMode();
     if (state === 'form') w.openEditSource('ip', 'CUST1');
     if (state === 'selected') w.toggleSelectedList(true);
+    if (state === 'send') w.openSendDialog();
+    if (state === 'query') { w.openReportModal(); w.setRepFormat('simple'); const list = w.document.getElementById('rep-list-style'); list.value = 'query-or'; list.dispatchEvent(new w.Event('change', { bubbles: true })); }
     if (state === 'report') {
         w.openReportModal(); w.setRepFormat('simple');
         const out = w.document.getElementById('report-output');

@@ -13,10 +13,12 @@ EDGE="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; ROOT="$(cyg
 Runs the tests in four parts at the same time, in about 6 seconds:
 
 ```
-for i in 1 2 3 4; do "$EDGE" --headless=new --disable-gpu --no-first-run --allow-file-access-from-files --user-data-dir="$TMPDIR_W/tos-run-$RANDOM-$i" --virtual-time-budget=20000 --dump-dom "file:///$ROOT/tools/selftest.html?part=$i/4" 2>/dev/null | sed '/<iframe id="app"/,$d' | sed -n '/<pre id="out">/,$p' & done; wait
+for i in 1 2 3 4; do "$EDGE" --headless=new --disable-gpu --no-first-run --disable-popup-blocking --allow-file-access-from-files --user-data-dir="$TMPDIR_W/tos-run-$RANDOM-$i" --virtual-time-budget=60000 --dump-dom "file:///$ROOT/tools/selftest.html?part=$i/4" 2>/dev/null | sed '/<iframe id="app"/,$d' | sed -n '/<pre id="out">/,$p' & done; wait
 ```
 
 Each part prints `RESULT: PASS n / FAIL m`, then one line per failure. All four must appear. `DID NOT FINISH` means the time budget is too low. Without `?part=`, one run does all tests.
+
+`--disable-popup-blocking` is for the handoff tests, which open real windows. One of them sends to TotalHunt and TotalTriage, and skips an app that is not in a folder next to this one. Handoff over http(s) is tested by its origin rules only, so try **Send** once on the live site after a release.
 
 `fixtures/` holds the expected default Full and Simple report text, and storage as version 2 of the schema saved it. If you change the report text on purpose, update the fixtures too.
 
@@ -38,6 +40,8 @@ Add `?dump=lookups` to the URL to print the URL every built-in source produces f
 - `state=selected`: the same without edit mode, with the selected list open.
 - `state=form`: the source form.
 - `state=report`: an edited report in the report window.
+- `state=query`: a defanged query line with its note.
+- `state=send`, `state=packet`: the two handoff windows.
 - `accent`: an accent color, such as `teal`.
 - `focus`: a CSS selector. Shows the focus ring on that control.
 - `h`: app height, 900 by default.

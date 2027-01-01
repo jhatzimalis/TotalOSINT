@@ -44,6 +44,25 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .hidden { display: none !important; }
 .text-muted { color: var(--text-muted); }
 
+.rep-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; padding: 6px 10px; border: 1px solid var(--border); border-left: 4px solid var(--accent-line); border-radius: 4px; background: var(--bg-body); font-size: 0.8rem; }
+.rep-note > span { flex: 1 1 200px; }
+.rep-warning { border-left-color: var(--warning); }
+
+/* === CSS: Handoff === */
+.packet-body { font-size: 0.85rem; line-height: 1.5; overflow-wrap: anywhere; }
+.packet-body p { margin: 0 0 10px; }
+.packet-body p:empty, .address-note:empty { display: none; }
+.packet-body #send-note { margin-top: 12px; }
+.packet-problems, .packet-entities { list-style: none; margin: 0 0 10px; padding: 0; }
+.packet-problems li { padding: 2px 0 2px 8px; margin-bottom: 4px; border-left: 3px solid var(--warning); }
+.packet-entities { max-height: 260px; overflow-y: auto; }
+.packet-entities li { padding: 3px 0; border-bottom: 1px solid var(--border); }
+.packet-entities code { font-family: 'Consolas', monospace; }
+.packet-note { white-space: pre-wrap; max-height: 120px; overflow-y: auto; }
+.modal-actions { padding: 10px 15px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.address-note { margin: 4px 0 0; font-size: 0.8rem; color: var(--text-muted); }
+.link-btn { padding: 0; border: none; background: none; color: var(--accent-line); font: inherit; text-decoration: underline; cursor: pointer; }
+
 /* === CSS: Theme Cards === */
 .theme-card { background: none; color: inherit; font: inherit; border: 2px solid var(--border); padding: 15px; border-radius: 8px; cursor: pointer; text-align: center; opacity: 0.7; transition: all 0.2s; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
 .theme-card.active { opacity: 1; border-color: var(--accent-line); }
